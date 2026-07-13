@@ -281,3 +281,8 @@ Create a representative validation set spanning imaging days, signal levels,
 backgrounds, cell densities, edge cases, and treatment groups. Compare masks
 and tracks with manual ground truth and compare fluorescence values with a
 locked Fiji workflow. Do not treat a visually plausible overlay as validation.
+
+## 关于人工智能工具的使用 / About the employment of artificial intelligence tools
+
+本项目部分代码借助 vibe Coding 辅助生成，整体架构与业务流程由本人独立设计并调试。
+This project uses vibe Coding to assist with partial code writing. The overall architecture and workflow are independently designed and debugged by the author.
