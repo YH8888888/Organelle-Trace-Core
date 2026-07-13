@@ -1,0 +1,283 @@
+# Organelle Trace Core
+
+Organelle Trace Core 是一套透明、可追溯的 Python 流水线，用于定量分析单个已追踪细胞中细胞器荧光随时间的变化。它有意将用于寻找掩膜的图像与用于测量荧光强度的校准灰度图像分离。
+
+Organelle Trace Core is a transparent Python pipeline for quantifying organelle
+fluorescence over time in a tracked single cell. It deliberately separates the
+image used to find masks from the calibrated grayscale image used to measure
+intensity.
+
+0.1 版本的适用范围为二维图像加时间序列（2D + time）：
+
+The 0.1 scope is 2D + time:
+
+- 支持 TIFF/OME-TIFF 输入，并可审查元数据及通过 YAML 手动覆盖；
+- TIFF/OME-TIFF input with metadata audit and manual YAML overrides;
+- 可选用 Bio-Formats 提取元数据；
+- optional Bio-Formats metadata extraction;
+- 支持阈值法、导入掩膜、ilastik 概率图或预训练 Cellpose 模型进行细胞分割；
+- threshold, imported-mask, ilastik-probability, or pretrained Cellpose cell
+  segmentation;
+- 使用确定性的 IoU/距离算法进行追踪，也可导入外部追踪结果；
+- deterministic IoU/distance tracking with an import path for external tracks;
+- 支持全细胞、阈值阳性区域或 LoG 斑点三种细胞器测量方式；
+- whole-cell, threshold-positive, or LoG-spot organelle measurements;
+- 提供背景、焦点、饱和度、分割、追踪和信号质量控制（QC）；
+- background, focus, saturation, segmentation, tracking, and signal QC;
+- 输出原始值、背景校正值、光漂白校正值和 delta-F/F0 值；
+- raw, background-corrected, bleach-corrected, and delta-F/F0 values;
+- 输出 CSV 表格、标签 TIFF、解析后的元数据、溯源信息和 HTML 报告。
+- CSV tables, label TIFFs, resolved metadata, provenance, and an HTML report.
+
+本工具**不会**追踪单个细胞器、重建三维细胞器网络，也不会推断缺失的采集参数。
+
+It does **not** track individual organelles, reconstruct 3D organelle networks,
+or infer missing acquisition settings.
+
+## Windows 最简使用方法 / Easiest Windows use
+
+1. 解压 ZIP 文件。  
+   Extract the ZIP.
+2. 双击 `START_ORGANELLE_TRACE.bat`。  
+   Double-click `START_ORGANELLE_TRACE.bat`.
+3. 首次启动时，请等待本地运行环境完成配置。  
+   On the first launch, wait while the local environment is prepared.
+4. 在窗口中选择 TIFF 文件，只填写你确定的元数据，预览第 0 帧并在目标细胞内部单击，然后选择 **Start analysis（开始分析）**。  
+   In the window, choose the TIFF, fill only metadata you know, preview frame 0
+   and click inside the target cell, then select **Start analysis**.
+5. 在所选结果文件夹中打开 `report.html`。  
+   Open `report.html` in the selected results folder.
+
+对于彼此独立的静态帧，请选择 **Choose TIFF sequence（选择 TIFF 序列）**，并选中属于同一次采集的全部 TIFF 文件。文件将按文件名进行自然排序（`frame2.tif` 位于 `frame10.tif` 之前），每个文件都会作为一个时间帧。所有文件必须具有相同的图像尺寸、通道数和像素类型。如果已知采集间隔，请填写 **Frame interval (s)（帧间隔，秒）**。输出文件 `input_sequence.csv` 会记录每一帧与源文件名之间的准确对应关系，以及每张源图像的 SHA-256 哈希值。
+
+For separate static frames, select **Choose TIFF sequence** and choose all TIFF
+files belonging to one acquisition. Files are ordered naturally by filename
+(`frame2.tif` before `frame10.tif`), and every file becomes one time frame. All
+files must have the same image size, channel count, and pixel type. Enter
+**Frame interval (s)** if the acquisition interval is known.
+The output `input_sequence.csv` records the exact frame-to-filename mapping and
+SHA-256 hash of every source image.
+
+预览操作还会把 `preview_frame0.png` 写入结果文件夹。如果预览窗口为空白，请直接打开这个 PNG 文件：
+
+The preview also writes `preview_frame0.png` into the results folder. If the
+preview window is blank, open this PNG directly:
+
+- 如果 PNG 显示正常，说明 TIFF 已被正确读取，仅 Tk 预览窗口渲染失败；
+- a visible PNG means the TIFF was read correctly and only the Tk preview
+  window failed to render;
+- 如果 PNG 全黑或显示不正确，通常说明 **Axes（轴）**或 **Cell channel（细胞通道）**与 TIFF 不匹配：单张二维图像使用 `YX`，单通道时间序列使用 `TYX`，单张 RGB/通道后置图像使用 `YXC`，多通道时间序列使用 `TCYX`。静态 RGB TIFF 即使没有时间维度，其数组仍有三个维度，分别为高度、宽度和通道。
+- a black or incorrect PNG usually means **Axes** or **Cell channel** does not
+  match the TIFF (`YX` for one 2D image, `TYX` for a single-channel time stack,
+  `YXC` for one RGB/channel-last image, and `TCYX` for a multi-channel time
+  stack). A static RGB TIFF has three array dimensions even though it has no
+  time dimension; those dimensions are height, width, and channel.
+
+日志会记录所选通道、图像尺寸、强度最小值/最大值及显示范围，以便排查问题。
+
+The log records the selected channel, image size, intensity minimum/maximum,
+and display range for troubleshooting.
+
+对于照明不均匀、衍射光晕或大范围环状背景，请将 **Background（背景）**保持为 `rolling_ball`。默认半径为 50 像素；对于约 500 × 500 像素的图像，40–80 像素是实用的起始范围。该半径通常应大于需要保留的前景结构。减小半径可以更贴合局部背景变化，但也可能去除真实的大范围荧光信号。
+
+For uneven illumination, diffraction halos, or broad ring backgrounds, keep
+**Background** set to `rolling_ball`. The default radius is 50 pixels; for a
+roughly 500 x 500 image, 40-80 pixels is a practical starting range. The radius
+should normally be larger than the foreground structure that must be retained.
+Reducing the radius follows more local background variation but can also remove
+real broad fluorescence.
+
+只需安装一次 Python 3.10 或更高版本。无需激活 PowerShell，也无需手动输入命令。启动器会在解压后的文件夹内创建一个隔离环境，并在之后启动时重复使用。
+
+Python 3.10 or newer must be installed once. No PowerShell activation or typed
+commands are required. The launcher creates an isolated environment inside the
+extracted folder and reuses it on later launches.
+
+**Install Cellpose（安装 Cellpose）**按钮是可选的。Cellpose 和 PyTorch 的体积远大于 Core，因此只会在用户主动选择时下载。
+
+The **Install Cellpose** button is optional. Cellpose and PyTorch are much
+larger than Core, so they are downloaded only when requested.
+
+## 安装 / Installation
+
+```bash
+python -m venv .venv
+. .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e .
+```
+
+可选后端：
+
+Optional backends:
+
+```bash
+pip install -e '.[cellpose]'
+pip install -e '.[ilastik]'
+```
+
+Fiji、TrackMate、ilastik 和 Bio-Formats 仍属于外部应用程序，本项目不对其进行再分发。
+
+Fiji, TrackMate, ilastik, and Bio-Formats remain external applications and are
+not redistributed by this project.
+
+## 快速开始 / Quick start
+
+创建合成演示数据：
+
+Create synthetic demonstration data:
+
+```bash
+python examples/generate_demo.py
+organelle-trace inspect examples/demo.ome.tif --config examples/demo.yaml
+organelle-trace run examples/demo.ome.tif --config examples/demo.yaml
+```
+
+结果将写入 `examples/results/`。
+
+Results are written to `examples/results/`.
+
+除 CSV 和标签图像外，Core 还会写出以下文件：
+
+In addition to CSV and label images, Core writes:
+
+- `overlay.ome.tif`：Fiji 可逐帧打开的 8 位显示用视频；
+- `overlay.ome.tif`: an 8-bit display movie that Fiji can open frame by frame;
+- `overlay_frame0.png`：第一帧的叠加图；
+- `overlay_frame0.png`: first-frame overlay;
+- `overlay_last_frame.png`：带有完整历史轨迹的最后一帧，并显示在 `report.html` 中；
+- `overlay_last_frame.png`: final frame with the complete trajectory history,
+  shown in `report.html`;
+- `background_model_frame0.ome.tif`：估算得到的第一帧背景；
+- `background_model_frame0.ome.tif`: estimated first-frame background;
+- `background_corrected_frame0.ome.tif`：减去背景后的测量通道；
+- `background_corrected_frame0.ome.tif`: measurement channel after subtraction;
+- `segmentation_input_frame0.ome.tif`：实际传递给分割器的图像；
+- `segmentation_input_frame0.ome.tif`: the exact image given to the segmenter;
+- 青色表示细胞边界，黄色表示质心/历史轨迹，洋红色表示细胞器测量区域。
+- cyan cell boundary, yellow centroid/track history, and magenta organelle
+  measurement regions.
+
+叠加图仅用于可视化。荧光数值始终根据原始灰度/强度平面计算，而不是根据彩色叠加图计算。滚动球实现采用与 Fiji 的 Subtract Background（减去背景）相同的亮目标/背景分离思路，并使用降采样灰度形态学运算来提高速度；它不会覆盖源 TIFF。为数据集采用新的半径之前，请先检查这三张诊断 TIFF。
+
+The overlay is visualization-only. Fluorescence values are always calculated
+from the original grayscale/intensity planes, not from the colored overlay.
+The rolling-ball implementation follows the same bright-object/background
+separation idea as Fiji Subtract Background and uses downsampled grayscale
+morphology for speed; it does not overwrite the source TIFF. Review the three
+diagnostic TIFFs before accepting a new radius for a dataset.
+
+命令行界面（CLI）也接受包含静态 TIFF 帧的目录：
+
+The CLI also accepts a directory containing static TIFF frames:
+
+```bash
+organelle-trace run path/to/tiff_frames --config analysis.yaml
+```
+
+## 元数据策略 / Metadata policy
+
+读取器会根据嵌入的 OME/ImageJ/TIFF 元数据、可选的 Bio-Formats OME-XML 以及明确的 YAML 覆盖设置来解析数值，并记录每个数值、单位、来源和冲突。缺失的数值将保持为未知：
+
+The reader resolves values from embedded OME/ImageJ/TIFF metadata, optional
+Bio-Formats OME-XML, and explicit YAML overrides. It records the value, unit,
+source, and conflicts. Missing values remain unknown:
+
+- 缺少像素尺寸时，输出将继续使用像素作为单位；
+- missing pixel size means output remains in pixels;
+- 缺少时间间隔时，输出将继续使用帧作为单位；
+- missing time interval means output remains in frames;
+- 缺少曝光时间/增益信息时，无法对不同文件进行可靠的绝对比较；
+- missing exposure/gain prevents defensible absolute comparison across files;
+- 如果自动曝光发生变化但未被记录，则无法通过计算方法进行校正。
+- a changing but unrecorded auto-exposure cannot be corrected computationally.
+
+手动填写的元数据将保存在分析配置中；原始图像不会被修改。
+
+Manual metadata is stored in the analysis config; the original image is never
+modified.
+
+## 后端接口约定 / Backend contract
+
+每个分割器都返回一个标签图像 `uint32[T,Y,X]`，其中 0 表示背景。每个追踪器都返回包含 `track_id`、`frame`、`label_id` 以及连接/QC 信息的数据行。定量过程不依赖于特定后端。
+
+Every segmenter returns a label image `uint32[T,Y,X]`, with zero as background.
+Every tracker returns rows with `track_id`, `frame`, `label_id`, and link/QC
+information. Quantification is backend-independent.
+
+由于 0.1 版本每次只定量一个选定细胞，包含多条轨迹的视频必须设置 `tracking.target.initial_point_xy: [x, y]` 或 `tracking.target.initial_label`。该坐标点按第 0 帧解释，并且必须位于目标细胞掩膜内部。
+
+Because 0.1 quantifies one selected cell, a movie with multiple tracks must set
+either `tracking.target.initial_point_xy: [x, y]` or
+`tracking.target.initial_label`. The point is interpreted in frame 0 and must
+fall inside the desired cell mask.
+
+Cellpose 是可选组件，初始使用预训练模型。只有在代表性图像显示出系统性的分割失败后，才需要进行微调。训练需要图像及其实例掩膜（0=背景，1..N=目标），仅有未标注的荧光图像是不够的。
+
+Cellpose is optional and starts from a pretrained model. Fine-tuning is only
+needed after representative images show systematic segmentation failures.
+Training requires images plus instance masks (0=background, 1..N=objects), not
+unlabelled fluorescence images alone.
+
+## 与 Fiji、TrackMate 和 ilastik 的互操作性 / Fiji, TrackMate, and ilastik interoperability
+
+- Fiji/Bio-Formats 可将厂商专有文件转换为 OME-TIFF，或用于审查元数据。建议保留原始厂商文件，因为导出为通用 TIFF 时可能已经丢失采集参数。
+- Fiji/Bio-Formats may convert a vendor file to OME-TIFF or audit metadata.
+  Prefer retaining the original vendor file because a generic TIFF export may
+  already have lost acquisition settings.
+- Fiji 或其他编辑器可提供整数标签 TIFF。当 TIFF 报告的堆栈轴含义不明确时，请选择 `segmentation.backend: imported` 并明确指定其轴。
+- Fiji or any other editor may provide an integer label TIFF. Select
+  `segmentation.backend: imported` and provide its axes explicitly when the
+  TIFF reports an ambiguous stack axis.
+- ilastik 可提供 HDF5 前景概率图。请选择 `segmentation.backend: ilastik`；Core 会记录并应用概率阈值及实例后处理。
+- ilastik may provide an HDF5 foreground probability map. Select
+  `segmentation.backend: ilastik`; Core records and applies the probability
+  threshold and instance post-processing.
+- TrackMate 可使用其 Label Image Detector（标签图像检测器）读取 Core 的标签图像。如需将人工检查后的轨迹导回 Core，请导出/转换为至少包含 `track_id,frame,label_id` 的 CSV，然后选择 `tracking.backend: imported`。可选列包括 `link_iou`、`displacement_px`、`area_change_fraction` 和 `gap_frames`。
+- TrackMate may consume Core's label image using its Label Image Detector. To
+  bring reviewed tracks back, export/convert a CSV with at least
+  `track_id,frame,label_id`, then select `tracking.backend: imported`. Optional
+  columns are `link_iou`, `displacement_px`, `area_change_fraction`, and
+  `gap_frames`.
+
+外部应用程序只是适配器，并非隐藏的测量引擎：最终的强度、QC 和归一化始终由 Core 重新计算。
+
+External applications are adapters, not hidden measurement engines: final
+intensity, QC, and normalization are always recomputed by Core.
+
+## 科学性保障 / Scientific safeguards
+
+- 二值掩膜仅用于选择像素；绝不会从二值图像中测量强度。
+- Binary masks select pixels; intensity is never measured from a binary image.
+- 仅用于分析的去噪不会修改测量分支。
+- Analysis-only denoising never modifies the measurement branch.
+- QC 只会创建标记，不会在无提示的情况下删除帧。
+- QC creates flags and does not silently delete frames.
+- 未实现逐细胞最小值—最大值缩放，因为这种处理会破坏振幅差异。
+- Per-cell min-max scaling is not implemented because it destroys amplitude
+  differences.
+- 所有实际生效的参数、软件包版本、输入哈希值和元数据来源都会写入运行溯源记录。
+- All effective parameters, package versions, input hashes, and metadata
+  sources are written into the run provenance.
+
+## 输出 / Output
+
+```text
+results/
+├── metadata.json
+├── provenance.json
+├── measurements.csv
+├── tracks.csv
+├── qc.csv
+├── cell_labels.ome.tif
+├── organelle_labels.ome.tif
+└── report.html
+```
+
+## 用于生物学研究前的验证 / Validation before biological use
+
+请建立一套具有代表性的验证集，涵盖不同成像日期、信号水平、背景、细胞密度、边缘情况和处理组。将掩膜与轨迹同人工标注的真实值进行比较，并将荧光数值同参数固定的 Fiji 工作流程进行比较。不能把视觉上看似合理的叠加图视为验证结果。
+
+Create a representative validation set spanning imaging days, signal levels,
+backgrounds, cell densities, edge cases, and treatment groups. Compare masks
+and tracks with manual ground truth and compare fluorescence values with a
+locked Fiji workflow. Do not treat a visually plausible overlay as validation.

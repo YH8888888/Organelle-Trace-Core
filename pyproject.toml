@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "organelle-trace-core"
+version = "0.1.0"
+description = "Reproducible single-cell organelle fluorescence time-series quantification"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Organelle Trace contributors" }]
+keywords = ["bioimage-analysis", "fluorescence", "cell-tracking", "microscopy"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: BSD License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Image Processing",
+]
+dependencies = [
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "tifffile>=2024.2.12",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+cellpose = ["cellpose>=4.0"]
+ilastik = ["h5py>=3.9"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+organelle-trace = "organelle_trace.cli:main"
+organelle-trace-gui = "organelle_trace.gui:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/organelle_trace"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,58 @@
+input:
+  axes: TCYX
+  pixel_size_um: 0.5
+  time_interval_s: 20.0
+  channel_names: [cell, organelle]
+  bioformats:
+    enabled: false
+
+channels:
+  cell: 0
+  organelle: 1
+
+preprocess:
+  drift_correction:
+    enabled: true
+    max_shift_px: 12
+  background:
+    method: gaussian
+    sigma_px: 18
+  segmentation_gaussian_sigma_px: 1.0
+
+segmentation:
+  backend: threshold
+  threshold:
+    method: otsu
+    min_object_size_px: 150
+    fill_holes: true
+
+tracking:
+  backend: iou
+  min_iou: 0.05
+  max_displacement_px: 18
+  max_area_change_fraction: 0.8
+  target:
+    initial_point_xy: [36, 48]
+
+organelle:
+  mode: threshold
+  threshold:
+    method: percentile
+    percentile: 92
+    min_object_size_px: 3
+
+qc:
+  saturation_fraction_warn: 0.005
+  min_signal_to_background: 1.2
+  max_cell_area_change_fraction: 0.35
+  min_focus_score: 0.0
+  edge_margin_px: 1
+
+normalization:
+  bleach_correction: none
+  baseline_frames: [0, 1, 2, 3, 4]
+  baseline_statistic: median
+
+output:
+  directory: examples/results
+

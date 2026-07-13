@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .exceptions import ConfigurationError
+
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "input": {
+        "series": 0,
+        "axes": None,
+        "pixel_size_um": None,
+        "pixel_size_x_um": None,
+        "pixel_size_y_um": None,
+        "time_interval_s": None,
+        "channel_names": None,
+        "exposure_ms": None,
+        "gain": None,
+        "bioformats": {
+            "enabled": False,
+            "showinf_executable": "showinf",
+        },
+    },
+    "channels": {"cell": 0, "organelle": 1},
+    "preprocess": {
+        "drift_correction": {"enabled": False, "max_shift_px": 20},
+        "background": {
+            "method": "rolling_ball",
+            "radius_px": 50.0,
+            "sigma_px": 25.0,
+        },
+        "segmentation_use_background_corrected": True,
+        "segmentation_gaussian_sigma_px": 1.0,
+    },
+    "segmentation": {
+        "backend": "threshold",
+        "imported_labels_path": None,
+        "imported_labels_axes": None,
+        "threshold": {
+            "method": "otsu",
+            "value": None,
+            "percentile": 90.0,
+            "min_object_size_px": 50,
+            "fill_holes": True,
+            "max_hole_size_px": 500,
+        },
+        "cellpose": {
+            "model": "cpsam_v2",
+            "gpu": False,
+            "batch_size": 8,
+            "cellprob_threshold": 0.0,
+            "flow_threshold": 0.4,
+        },
+        "ilastik": {
+            "probability_path": None,
+            "dataset": None,
+            "axes": None,
+            "foreground_channel": 0,
+            "probability_threshold": 0.5,
+            "min_object_size_px": 50,
+        },
+    },
+    "tracking": {
+        "backend": "iou",
+        "min_iou": 0.05,
+        "max_displacement_px": 30.0,
+        "max_area_change_fraction": 1.0,
+        "max_gap_frames": 0,
+        "target": {"initial_point_xy": None, "initial_label": None},
+        "imported_tracks_path": None,
+    },
+    "organelle": {
+        "mode": "whole_cell",
+        "threshold": {
+            "method": "otsu",
+            "value": None,
+            "percentile": 90.0,
+            "min_object_size_px": 2,
+        },
+        "spots": {
+            "sigma_px": 1.5,
+            "threshold_sigma": 3.0,
+            "min_distance_px": 2,
+        },
+    },
+    "qc": {
+        "saturation_fraction_warn": 0.001,
+        "min_signal_to_background": 1.2,
+        "max_cell_area_change_fraction": 0.4,
+        "min_focus_score": 0.0,
+        "edge_margin_px": 1,
+    },
+    "normalization": {
+        "bleach_correction": "none",
+        "bleach_reference": "background_corrected_sum",
+        "baseline_frames": None,
+        "baseline_statistic": "median",
+    },
+    "output": {"directory": "results"},
+}
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def load_config(path: str | Path) -> dict[str, Any]:
+    path = Path(path)
+    try:
+        supplied = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigurationError(f"Could not read config {path}: {exc}") from exc
+    if not isinstance(supplied, dict):
+        raise ConfigurationError("The top level of the YAML config must be a mapping")
+    config = _deep_merge(DEFAULT_CONFIG, supplied)
+    _validate_config(config)
+    config["_config_path"] = str(path.resolve())
+    return config
+
+
+def _validate_config(config: dict[str, Any]) -> None:
+    for field in ("pixel_size_um", "pixel_size_x_um", "pixel_size_y_um", "time_interval_s"):
+        value = config["input"].get(field)
+        if value is not None and float(value) <= 0:
+            raise ConfigurationError(f"input.{field} must be positive when provided")
+
+    for name in ("cell", "organelle"):
+        value = config["channels"].get(name)
+        if not isinstance(value, int) or value < 0:
+            raise ConfigurationError(f"channels.{name} must be a non-negative integer")
+
+    background = config["preprocess"].get("background", {})
+    background_method = background.get("method")
+    valid_backgrounds = {"none", "global_median", "gaussian", "rolling_ball"}
+    if background_method not in valid_backgrounds:
+        raise ConfigurationError(
+            f"preprocess.background.method must be one of {sorted(valid_backgrounds)}"
+        )
+    if background_method == "rolling_ball" and float(
+        background.get("radius_px", 0)
+    ) <= 0:
+        raise ConfigurationError("rolling_ball background requires radius_px > 0")
+
+    segmenters = {"threshold", "cellpose", "imported", "ilastik"}
+    backend = config["segmentation"].get("backend")
+    if backend not in segmenters:
+        raise ConfigurationError(
+            f"segmentation.backend must be one of {sorted(segmenters)}, got {backend!r}"
+        )
+    if backend == "imported" and not config["segmentation"].get("imported_labels_path"):
+        raise ConfigurationError("imported segmentation requires imported_labels_path")
+    if backend == "ilastik" and not config["segmentation"]["ilastik"].get(
+        "probability_path"
+    ):
+        raise ConfigurationError("ilastik segmentation requires probability_path")
+
+    trackers = {"iou", "imported"}
+    tracker = config["tracking"].get("backend")
+    if tracker not in trackers:
+        raise ConfigurationError(
+            f"tracking.backend must be one of {sorted(trackers)}, got {tracker!r}"
+        )
+    if tracker == "imported" and not config["tracking"].get("imported_tracks_path"):
+        raise ConfigurationError("imported tracking requires imported_tracks_path")
+
+    modes = {"whole_cell", "threshold", "spots"}
+    mode = config["organelle"].get("mode")
+    if mode not in modes:
+        raise ConfigurationError(
+            f"organelle.mode must be one of {sorted(modes)}, got {mode!r}"
+        )
+
+    baseline = config["normalization"].get("baseline_frames")
+    if baseline is not None and (
+        not isinstance(baseline, list)
+        or not baseline
+        or any(not isinstance(x, int) or x < 0 for x in baseline)
+    ):
+        raise ConfigurationError("normalization.baseline_frames must be a list of frames")
+
+
+def public_config(config: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in config.items() if not key.startswith("_")}
