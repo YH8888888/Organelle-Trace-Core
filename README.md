@@ -1,6 +1,6 @@
 # Organelle Trace Core
 
-Organelle Trace Core 是一套透明、可追溯的 Python 流水线，用于定量分析单个已追踪细胞中细胞器荧光随时间的变化。它有意将用于寻找掩膜的图像与用于测量荧光强度的校准灰度图像分离。
+Organelle Trace Core 是一套透明、可追溯的 Python 流水线，用于定量分析单个已追踪细胞中细胞器荧光随时间的变化。它的目的是将用于寻找掩膜的图像与用于测量荧光强度的校准灰度图像分离。
 
 Organelle Trace Core is a transparent Python pipeline for quantifying organelle
 fluorescence over time in a tracked single cell. It deliberately separates the
