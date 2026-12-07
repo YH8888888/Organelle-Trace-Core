@@ -24,6 +24,10 @@ The 0.2 scope is 2D + time:
   downloads show progress, and weight files are recorded by SHA-256;
 - 使用确定性的 IoU/距离算法进行追踪，也可导入外部追踪结果；
 - deterministic IoU/distance tracking with an import path for external tracks;
+- 每个追踪到的细胞都有一个贯穿整段影像的稳定编号，编号直接画在叠加图上，
+  并导出为 `cells.csv`；可用编号挑选要定量的细胞；
+- every tracked cell gets one stable number for the whole movie, drawn on the
+  overlay and exported to `cells.csv`; a number can select the cell to quantify;
 - 支持全细胞、阈值阳性区域或 LoG 斑点三种细胞器测量方式；
 - whole-cell, threshold-positive, or LoG-spot organelle measurements;
 - 提供背景、焦点、饱和度、分割、追踪和信号质量控制（QC）；
@@ -283,9 +287,11 @@ In addition to CSV and label images, Core writes:
 - `background_corrected_frame0.ome.tif`: measurement channel after subtraction;
 - `segmentation_input_frame0.ome.tif`：实际传递给分割器的图像；
 - `segmentation_input_frame0.ome.tif`: the exact image given to the segmenter;
-- 青色表示细胞边界，黄色表示质心/历史轨迹，洋红色表示细胞器测量区域。
-- cyan cell boundary, yellow centroid/track history, and magenta organelle
-  measurement regions.
+- 青色表示细胞边界，黄色表示质心/历史轨迹，洋红色表示细胞器测量区域，
+  白色数字表示细胞编号（未选中的细胞用灰色细边标出）；
+- cyan cell boundary, yellow centroid/track history, magenta organelle
+  measurement regions, and white cell numbers (other cells get a thin grey
+  outline);
 
 叠加图仅用于可视化。荧光数值始终根据原始灰度/强度平面计算，而不是根据彩色叠加图计算。滚动球实现采用与 Fiji 的 Subtract Background（减去背景）相同的亮目标/背景分离思路，并使用降采样灰度形态学运算来提高速度；它不会覆盖源 TIFF。为数据集采用新的半径之前，请先检查这三张诊断 TIFF。
 
@@ -397,11 +403,48 @@ results/
 ├── provenance.json
 ├── measurements.csv
 ├── tracks.csv
+├── cells.csv
 ├── qc.csv
 ├── cell_labels.ome.tif
 ├── organelle_labels.ome.tif
 └── report.html
 ```
+
+`cells.csv` 为每个细胞占一行，列出编号、出现帧数、首末帧和平均面积，`selected`
+列标出实际被定量的那个细胞。
+
+`cells.csv` has one row per cell with its number, frame count, first/last frame,
+mean area, and a `selected` column marking the cell that was quantified.
+
+## 细胞编号 / Cell numbering
+
+编号就是追踪 ID，因此同一个编号在整段影像中始终指向同一个细胞。编号默认开启，
+并在 `overlay.ome.tif`、`overlay_frame0.png` 和 `overlay_last_frame.png` 上绘制。
+
+Cell numbers are the tracking ids, so one number always refers to the same cell
+throughout the movie. Numbering is on by default and is drawn onto
+`overlay.ome.tif`, `overlay_frame0.png`, and `overlay_last_frame.png`.
+
+```yaml
+output:
+  cell_numbers:
+    enabled: true              # 关闭则只画选中细胞的青色边界
+    color: [255, 255, 255]     # 数字颜色 RGB
+    scale: null                # null = 按图像尺寸自动选择 1-6
+    show_all_cell_boundaries: true   # 用灰色细边标出其他细胞
+
+tracking:
+  target:
+    cell_number: 3             # 用编号选细胞，优先于 initial_point_xy
+```
+
+在界面中，**Target cell #** 输入框可以代替点击选细胞：先点 **Preview and select
+cell** 生成叠加预览、读出编号，再填入该编号即可。编号超出范围时运行会报错并列出
+可用的编号。
+
+In the GUI, the **Target cell #** field can replace clicking: use **Preview and
+select cell** to see the numbered overlay, then type the number. An unknown
+number fails fast and lists the available numbers.
 
 ## 用于生物学研究前的验证 / Validation before biological use
 

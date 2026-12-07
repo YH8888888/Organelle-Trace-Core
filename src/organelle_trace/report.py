@@ -53,6 +53,7 @@ def write_report(
     metadata: dict[str, Any],
     selected_track_id: int | None,
     overlay_preview: str | None = None,
+    cells: list[dict[str, Any]] | None = None,
 ) -> None:
     flag_counts: Counter[str] = Counter()
     for row in rows:
@@ -82,8 +83,10 @@ def write_report(
   <p class="note">Final frame with the complete trajectory history.</p>
   <p class="note"><span class="cyan">Cyan</span>: selected cell boundary;
   <span class="yellow">yellow</span>: centroid and trajectory;
-  <span class="magenta">magenta</span>: organelle measurement region.
-  Open overlay.ome.tif in Fiji to inspect every frame.</p>
+  <span class="magenta">magenta</span>: organelle measurement region;
+  <span class="white">white</span>: cell number (same number as the cell_number
+  column in cells.csv and tracks.csv).</p>
+  <p class="note">Open overlay.ome.tif in Fiji to inspect every frame.</p>
   <p class="note">The overlay base is background-corrected. Review
   background_model_frame0.ome.tif, background_corrected_frame0.ome.tif, and
   segmentation_input_frame0.ome.tif to audit the separation; source TIFF pixels
@@ -92,6 +95,32 @@ def write_report(
         if overlay_preview
         else ""
     )
+    cells_html = (
+        "".join(
+            "<tr><td>{cell_number}</td><td>{frames}</td><td>{first_frame}</td>"
+            "<td>{last_frame}</td><td>{mean_area_px:.1f}</td>"
+            "<td>{selected}</td></tr>".format(
+                cell_number=int(cell["cell_number"]),
+                frames=int(cell["frames"]),
+                first_frame=int(cell["first_frame"]),
+                last_frame=int(cell["last_frame"]),
+                mean_area_px=float(cell["mean_area_px"]),
+                selected=html.escape(str(cell["selected"])),
+            )
+            for cell in (cells or [])
+        )
+        or '<tr><td colspan="6">No cells were tracked.</td></tr>'
+    )
+    cells_section = f"""
+  <h2>Cell numbers</h2>
+  <p class="note">Each tracked cell keeps one number for the whole movie. The
+  number is drawn on the overlay and matches the cell_number column in
+  cells.csv and tracks.csv; set tracking.target.cell_number to quantify one of
+  them.</p>
+  <table><thead><tr><th>Cell number</th><th>Frames</th><th>First frame</th>
+  <th>Last frame</th><th>Mean area (px^2)</th><th>Quantified</th></tr></thead>
+  <tbody>{cells_html}</tbody></table>
+  """
     document = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -113,6 +142,7 @@ def write_report(
     .cyan {{ color: #008b9c; font-weight: 700; }}
     .yellow {{ color: #9a7b00; font-weight: 700; }}
     .magenta {{ color: #b00087; font-weight: 700; }}
+    .white {{ background: #18212b; color: #ffffff; font-weight: 700; padding: 0 .3rem; border-radius: 3px; }}
   </style>
 </head>
 <body>
@@ -126,6 +156,7 @@ def write_report(
   <h2>Time trace</h2>
   {_svg_trace(rows)}
   {overlay_html}
+  {cells_section}
   <h2>QC flags</h2>
   <table><thead><tr><th>Flag</th><th>Frames</th></tr></thead><tbody>{flags_html}</tbody></table>
   <h2>Metadata audit</h2>

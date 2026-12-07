@@ -56,8 +56,19 @@ def _select_target(
     labels: np.ndarray, rows: list[dict[str, Any]], settings: dict[str, Any]
 ) -> int | None:
     target = settings.get("target", {})
+    cell_number = target.get("cell_number")
     initial_label = target.get("initial_label")
     point = target.get("initial_point_xy")
+    if cell_number is not None:
+        # Numbers shown on the overlay are track ids, so a user can read a number
+        # off the image and paste it into the config instead of clicking.
+        known = sorted({int(row["track_id"]) for row in rows})
+        if int(cell_number) not in known:
+            raise ConfigurationError(
+                f"tracking.target.cell_number {cell_number} was not found; "
+                f"available cell numbers are {known}"
+            )
+        return int(cell_number)
     if initial_label is None and point is not None:
         if not isinstance(point, (list, tuple)) or len(point) != 2:
             raise ConfigurationError("tracking.target.initial_point_xy must be [x, y]")
@@ -80,8 +91,9 @@ def _select_target(
     if not unique_tracks:
         raise ConfigurationError("Segmentation produced no trackable cells")
     raise ConfigurationError(
-        "Multiple tracks were found. Set tracking.target.initial_point_xy=[x,y] "
-        "or tracking.target.initial_label to choose the single cell to quantify."
+        "Multiple tracks were found. Set tracking.target.initial_point_xy=[x,y], "
+        "tracking.target.cell_number, or tracking.target.initial_label to choose "
+        "the single cell to quantify."
     )
 
 

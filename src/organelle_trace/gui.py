@@ -106,6 +106,10 @@ def build_analysis_config(values: dict[str, Any]) -> dict[str, Any]:
     config["tracking"]["target"]["initial_point_xy"] = (
         [x, y] if x is not None and y is not None else None
     )
+    # A cell number from the overlay wins over a clicked point: it is explicit.
+    config["tracking"]["target"]["cell_number"] = _optional_int(
+        values.get("target_cell_number", "")
+    )
     baseline_text = values.get("baseline_frames", "").strip()
     config["normalization"]["baseline_frames"] = (
         [int(item.strip()) for item in baseline_text.split(",") if item.strip()]
@@ -210,6 +214,7 @@ class OrganelleTraceApp(ttk.Frame):
             "background_radius_px": tk.StringVar(value="50"),
             "target_x": tk.StringVar(),
             "target_y": tk.StringVar(),
+            "target_cell_number": tk.StringVar(),
             "baseline_frames": tk.StringVar(value="0,1,2,3,4"),
             "imported_labels_path": tk.StringVar(),
             "imported_labels_axes": tk.StringVar(value="TYX"),
@@ -267,6 +272,21 @@ class OrganelleTraceApp(ttk.Frame):
             ["rolling_ball", "gaussian", "global_median", "none"],
         )
         self._labeled_entry(analysis, 5, "BG radius (px)", "background_radius_px")
+        ttk.Label(analysis, text="Target cell # (optional)").grid(
+            row=2, column=0, sticky="w", padx=4, pady=(10, 0)
+        )
+        ttk.Entry(
+            analysis, textvariable=self.vars["target_cell_number"], width=14
+        ).grid(row=3, column=0, sticky="ew", padx=4)
+        ttk.Label(
+            analysis,
+            text=(
+                "Cell numbers appear on overlay_frame0.png after a run. Fill one in "
+                "to re-quantify that cell; it takes priority over Target X/Y."
+            ),
+            wraplength=640,
+            justify="left",
+        ).grid(row=3, column=1, columnspan=5, sticky="w", padx=8)
 
         model_frame = ttk.LabelFrame(self, text="Cellpose model", padding=10)
         model_frame.grid(row=6, column=0, columnspan=3, sticky="ew", pady=6)

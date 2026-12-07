@@ -75,7 +75,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_displacement_px": 30.0,
         "max_area_change_fraction": 1.0,
         "max_gap_frames": 0,
-        "target": {"initial_point_xy": None, "initial_label": None},
+        "target": {
+            "initial_point_xy": None,
+            "initial_label": None,
+            "cell_number": None,
+        },
         "imported_tracks_path": None,
     },
     "organelle": {
@@ -105,7 +109,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "baseline_frames": None,
         "baseline_statistic": "median",
     },
-    "output": {"directory": "results"},
+    "output": {
+        "directory": "results",
+        "cell_numbers": {
+            "enabled": True,
+            "color": [255, 255, 255],
+            "scale": None,
+            "show_all_cell_boundaries": True,
+        },
+    },
 }
 
 
@@ -231,6 +243,45 @@ def _validate_config(config: dict[str, Any]) -> None:
         or any(not isinstance(x, int) or x < 0 for x in baseline)
     ):
         raise ConfigurationError("normalization.baseline_frames must be a list of frames")
+
+    _validate_cell_numbers(config["output"].get("cell_numbers", {}))
+    _validate_target(config["tracking"].get("target", {}))
+
+
+def _validate_cell_numbers(settings: Any) -> None:
+    if not isinstance(settings, dict):
+        raise ConfigurationError("output.cell_numbers must be a mapping")
+    for key, default in (
+        ("enabled", True),
+        ("show_all_cell_boundaries", True),
+    ):
+        if not isinstance(settings.get(key, default), bool):
+            raise ConfigurationError(f"output.cell_numbers.{key} must be true or false")
+    color = settings.get("color", [255, 255, 255])
+    if not isinstance(color, (list, tuple)) or len(color) != 3:
+        raise ConfigurationError("output.cell_numbers.color must be [R, G, B]")
+    for component in color:
+        if not isinstance(component, int) or not 0 <= component <= 255:
+            raise ConfigurationError(
+                "output.cell_numbers.color components must be integers 0-255"
+            )
+    scale = settings.get("scale")
+    if scale is not None and (not isinstance(scale, int) or scale < 1):
+        raise ConfigurationError(
+            "output.cell_numbers.scale must be null (auto) or an integer >= 1"
+        )
+
+
+def _validate_target(target: Any) -> None:
+    if not isinstance(target, dict):
+        raise ConfigurationError("tracking.target must be a mapping")
+    cell_number = target.get("cell_number")
+    if cell_number is not None and (
+        not isinstance(cell_number, int) or cell_number < 1
+    ):
+        raise ConfigurationError(
+            "tracking.target.cell_number must be a positive integer or null"
+        )
 
 
 def validate_config(config: dict[str, Any]) -> None:

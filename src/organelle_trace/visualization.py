@@ -11,6 +11,7 @@ import tifffile
 from scipy import ndimage as ndi
 
 from .data import PreprocessResult, QuantificationResult, TrackingResult
+from .numbering import place_cell_numbers
 
 
 def _png_chunk(kind: bytes, payload: bytes) -> bytes:
@@ -75,15 +76,39 @@ def _draw_line(
             image[yy[valid], xx[valid]] = color
 
 
+def _cell_number_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Resolve the cell-numbering options, tolerating a partial config."""
+
+    raw = config.get("output", {}).get("cell_numbers", {})
+    raw = raw if isinstance(raw, dict) else {}
+    color = raw.get("color") or (255, 255, 255)
+    if isinstance(color, (list, tuple)) and len(color) == 3:
+        color = tuple(int(max(0, min(255, int(component)))) for component in color)
+    else:
+        color = (255, 255, 255)
+    scale = raw.get("scale")
+    return {
+        "enabled": bool(raw.get("enabled", True)),
+        "color": color,
+        "scale": int(scale) if scale else None,
+        "show_all_cell_boundaries": bool(raw.get("show_all_cell_boundaries", True)),
+    }
+
+
 def build_overlay(
     preprocessed: PreprocessResult,
     tracking: TrackingResult,
     quantified: QuantificationResult,
     config: dict[str, Any],
 ) -> np.ndarray:
-    """Create display-only RGB frames with masks and selected-track history."""
+    """Create display-only RGB frames with masks, cell numbers and history.
+
+    Every tracked cell is numbered with its stable ``track_id`` so a number read
+    on one frame keeps referring to the same cell on any other frame.
+    """
 
     channel = int(config["channels"]["organelle"])
+    numbering = _cell_number_settings(config)
     # The overlay shows the same background-corrected intensity branch used by
     # organelle detection. Raw registered pixels remain untouched elsewhere.
     base = _display_uint8(np.maximum(preprocessed.measurement[:, channel, 0], 0.0))
@@ -108,10 +133,23 @@ def build_overlay(
             magenta = np.asarray([255, 35, 210], dtype=np.float32)
             rgb[organelles] = np.uint8(0.4 * original + 0.6 * magenta)
 
+        labels_frame = tracking.tracked_labels[frame]
         if selected is None:
-            cell_mask = tracking.tracked_labels[frame] > 0
+            cell_mask = labels_frame > 0
         else:
-            cell_mask = tracking.tracked_labels[frame] == int(selected)
+            cell_mask = labels_frame == int(selected)
+
+        if (
+            numbering["enabled"]
+            and numbering["show_all_cell_boundaries"]
+            and selected is not None
+        ):
+            # Grey erosion keeps a 1 px edge between two touching cells, which a
+            # binary erosion of the union would erase.
+            eroded = ndi.grey_erosion(labels_frame, size=3)
+            every_cell = (labels_frame > 0) & (eroded != labels_frame)
+            rgb[every_cell] = (110, 110, 110)
+
         boundary = cell_mask & ~ndi.binary_erosion(cell_mask)
         rgb[boundary] = (0, 255, 255)
 
@@ -123,6 +161,15 @@ def build_overlay(
             y, x = history[-1]
             _draw_line(rgb, (y, x - 5), (y, x + 5), (255, 230, 0), width=1)
             _draw_line(rgb, (y - 5, x), (y + 5, x), (255, 230, 0), width=1)
+
+        # Numbers go on last so the trajectory never cuts through a digit.
+        if numbering["enabled"]:
+            place_cell_numbers(
+                rgb,
+                labels_frame,
+                color=numbering["color"],
+                scale=numbering["scale"],
+            )
     return overlay
 
 

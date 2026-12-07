@@ -2,6 +2,18 @@
 
 All notable changes to Organelle Trace Core are documented here.
 
+## Unreleased
+
+- cell numbering: every tracked cell is labelled with its stable track id on the
+  overlay movie and previews, using a built-in 5x7 bitmap font (no new
+  dependencies);
+- new `cells.csv` inventory (number, frames, first/last frame, mean area,
+  selected flag) and a "Cell numbers" table in `report.html`;
+- `tracking.target.cell_number` and a GUI **Target cell #** field select the cell
+  to quantify by number instead of by click;
+- `output.cell_numbers` config block to toggle numbering, set the colour and
+  scale, and outline the non-selected cells.
+
 ## 0.2.0 - 2026-12-07
 
 - independent `model_manager` module for Cellpose weights: catalog, cache lookup,

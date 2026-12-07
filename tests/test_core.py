@@ -260,6 +260,7 @@ def test_end_to_end_and_metadata_conflict(tmp_path: Path) -> None:
         "preprocess.json",
         "resolved_config.yaml",
         "tracks.csv",
+        "cells.csv",
         "measurements.csv",
         "qc.csv",
         "cell_labels.ome.tif",

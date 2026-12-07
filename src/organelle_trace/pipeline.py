@@ -19,6 +19,7 @@ from .config import load_config, public_config, validate_config
 from .io import read_tiff_input, write_label_tiff
 from .model_manager import ProgressCallback
 from .normalization import normalize
+from .numbering import cell_inventory
 from .preprocess import preprocess
 from .qc import apply_qc
 from .quantification import quantify
@@ -130,6 +131,7 @@ def run_pipeline(
         preprocessed, config, progress=progress, resolution=resolution
     )
     tracking = track_cells(labels, config)
+    inventory = cell_inventory(tracking.rows, tracking.selected_track_id)
     quantified = quantify(image, preprocessed, tracking, config)
     normalize(quantified.rows, config)
     apply_qc(quantified.rows, image, config)
@@ -157,6 +159,7 @@ def run_pipeline(
         "config_path": str(Path(config_path).resolve()),
         "config_sha256": _sha256(Path(config_path).resolve()),
         "selected_track_id": tracking.selected_track_id,
+        "cell_count": len(inventory),
         "segmentation": {
             "backend": config["segmentation"]["backend"],
             "model": resolution.provenance() if resolution is not None else None,
@@ -187,6 +190,7 @@ def run_pipeline(
         },
     )
     _write_csv(output / "tracks.csv", tracking.rows)
+    _write_csv(output / "cells.csv", inventory)
     _write_csv(output / "measurements.csv", quantified.rows)
     qc_rows = [
         {
@@ -214,5 +218,6 @@ def run_pipeline(
         metadata,
         tracking.selected_track_id,
         overlay_preview="overlay_last_frame.png",
+        cells=inventory,
     )
     return output
