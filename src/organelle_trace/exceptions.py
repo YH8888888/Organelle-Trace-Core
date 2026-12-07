@@ -13,3 +13,19 @@ class MetadataError(OrganelleTraceError):
 class OptionalDependencyError(OrganelleTraceError):
     """Raised when an explicitly requested optional backend is unavailable."""
 
+
+class ModelError(OrganelleTraceError):
+    """Base class for pretrained-model resolution and download failures."""
+
+
+class ModelNotFoundError(ModelError):
+    """Raised when a requested pretrained model cannot be located locally."""
+
+
+class ModelDownloadError(ModelError):
+    """Raised when a pretrained model cannot be retrieved from its source."""
+
+
+class ModelIntegrityError(ModelError):
+    """Raised when downloaded weights do not match the pinned checksum."""
+

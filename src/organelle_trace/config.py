@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from .exceptions import ConfigurationError
+from .model_manager import catalog_names, looks_like_path, normalize_checksum
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -50,6 +51,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         "cellpose": {
             "model": "cpsam_v2",
+            "model_directory": None,
+            "auto_download": True,
+            "expected_sha256": None,
+            "allow_unknown_model": False,
             "gpu": False,
             "batch_size": 8,
             "cellprob_threshold": 0.0,
@@ -128,6 +133,44 @@ def load_config(path: str | Path) -> dict[str, Any]:
     return config
 
 
+def _validate_cellpose_settings(settings: dict[str, Any]) -> None:
+    if not isinstance(settings, dict):
+        raise ConfigurationError("segmentation.cellpose must be a mapping")
+    model = settings.get("model", "cpsam_v2")
+    if not isinstance(model, str) or not model.strip():
+        raise ConfigurationError(
+            "segmentation.cellpose.model must be a catalog name or a local weight path"
+        )
+    directory = settings.get("model_directory")
+    if directory is not None and (
+        not isinstance(directory, str) or not directory.strip()
+    ):
+        raise ConfigurationError(
+            "segmentation.cellpose.model_directory must be a path string or null"
+        )
+    for key, default in (
+        ("auto_download", True),
+        ("allow_unknown_model", False),
+        ("gpu", False),
+    ):
+        if not isinstance(settings.get(key, default), bool):
+            raise ConfigurationError(f"segmentation.cellpose.{key} must be true or false")
+    try:
+        normalize_checksum(settings.get("expected_sha256"))
+    except ValueError as exc:
+        raise ConfigurationError(f"segmentation.cellpose.expected_sha256: {exc}") from exc
+    if (
+        not looks_like_path(model)
+        and model not in catalog_names()
+        and not settings.get("allow_unknown_model", False)
+    ):
+        raise ConfigurationError(
+            f"segmentation.cellpose.model {model!r} is not in the built-in catalog "
+            f"{catalog_names()}. Use one of those names, a local .pth path, or set "
+            "segmentation.cellpose.allow_unknown_model: true to pass an upstream name."
+        )
+
+
 def _validate_config(config: dict[str, Any]) -> None:
     for field in ("pixel_size_um", "pixel_size_x_um", "pixel_size_y_um", "time_interval_s"):
         value = config["input"].get(field)
@@ -163,6 +206,7 @@ def _validate_config(config: dict[str, Any]) -> None:
         "probability_path"
     ):
         raise ConfigurationError("ilastik segmentation requires probability_path")
+    _validate_cellpose_settings(config["segmentation"].get("cellpose", {}))
 
     trackers = {"iou", "imported"}
     tracker = config["tracking"].get("backend")
@@ -187,6 +231,12 @@ def _validate_config(config: dict[str, Any]) -> None:
         or any(not isinstance(x, int) or x < 0 for x in baseline)
     ):
         raise ConfigurationError("normalization.baseline_frames must be a list of frames")
+
+
+def validate_config(config: dict[str, Any]) -> None:
+    """Validate an already-merged config dict (used by override paths)."""
+
+    _validate_config(config)
 
 
 def public_config(config: dict[str, Any]) -> dict[str, Any]:

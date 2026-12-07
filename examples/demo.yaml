@@ -25,6 +25,11 @@ segmentation:
     method: otsu
     min_object_size_px: 150
     fill_holes: true
+  # Switch backend to "cellpose" and uncomment to use a pretrained model:
+  # cellpose:
+  #   model: cpsam_v2        # or cpdino / cpdino-vitb / cpsam / a local .pth path
+  #   auto_download: true
+  #   expected_sha256: null
 
 tracking:
   backend: iou

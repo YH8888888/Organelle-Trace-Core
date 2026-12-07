@@ -3,6 +3,7 @@ from __future__ import annotations
 import binascii
 import copy
 import json
+import queue
 import struct
 import subprocess
 import sys
@@ -21,6 +22,18 @@ from scipy import ndimage as ndi
 
 from .config import DEFAULT_CONFIG, load_config
 from .io import read_tiff_input, resolve_tiff_sources
+from .model_manager import (
+    DEFAULT_MODEL,
+    MODEL_CATALOG,
+    DownloadProgress,
+    cached_model_path,
+    display_choices,
+    ensure_model,
+    format_bytes,
+    format_eta,
+    model_directory,
+    name_for_display,
+)
 from .pipeline import run_pipeline
 from .preprocess import preprocess
 
@@ -59,7 +72,7 @@ def grayscale_png(array: np.ndarray) -> bytes:
     )
 
 
-def build_analysis_config(values: dict[str, str]) -> dict[str, Any]:
+def build_analysis_config(values: dict[str, Any]) -> dict[str, Any]:
     """Build a complete config from GUI strings; kept separate for testing."""
 
     config = copy.deepcopy(DEFAULT_CONFIG)
@@ -70,6 +83,15 @@ def build_analysis_config(values: dict[str, str]) -> dict[str, Any]:
     config["channels"]["cell"] = int(values["cell_channel"])
     config["channels"]["organelle"] = int(values["organelle_channel"])
     config["segmentation"]["backend"] = values["segmentation_backend"]
+    cellpose = config["segmentation"]["cellpose"]
+    if values.get("cellpose_model"):
+        cellpose["model"] = name_for_display(str(values["cellpose_model"]))
+    directory = str(values.get("cellpose_model_directory", "") or "").strip()
+    cellpose["model_directory"] = directory or None
+    auto_download = values.get("auto_download_model", True)
+    cellpose["auto_download"] = (
+        auto_download if isinstance(auto_download, bool) else str(auto_download) == "1"
+    )
     config["organelle"]["mode"] = values["organelle_mode"]
     background_method = values.get("background_method", "rolling_ball")
     config["preprocess"]["background"]["method"] = background_method
@@ -162,18 +184,18 @@ class OrganelleTraceApp(ttk.Frame):
         super().__init__(master, padding=14)
         self.master = master
         self.master.title("Organelle Trace")
-        self.master.geometry("920x720")
+        self.master.geometry("960x800")
         self.master.minsize(820, 620)
         self.image_paths: list[Path] = []
         self.grid(sticky="nsew")
         master.rowconfigure(0, weight=1)
         master.columnconfigure(0, weight=1)
         self.columnconfigure(1, weight=1)
-        self.rowconfigure(9, weight=1)
+        self.rowconfigure(10, weight=1)
         self.vars = self._variables()
         self._build()
 
-    def _variables(self) -> dict[str, tk.StringVar]:
+    def _variables(self) -> dict[str, tk.Variable]:
         return {
             "image": tk.StringVar(),
             "output_directory": tk.StringVar(value=str(Path.cwd() / "results")),
@@ -191,6 +213,9 @@ class OrganelleTraceApp(ttk.Frame):
             "baseline_frames": tk.StringVar(value="0,1,2,3,4"),
             "imported_labels_path": tk.StringVar(),
             "imported_labels_axes": tk.StringVar(value="TYX"),
+            "cellpose_model": tk.StringVar(value=MODEL_CATALOG[DEFAULT_MODEL].display_name),
+            "cellpose_model_directory": tk.StringVar(),
+            "auto_download_model": tk.BooleanVar(value=True),
             "status": tk.StringVar(value="Choose a TIFF file to begin."),
         }
 
@@ -243,8 +268,37 @@ class OrganelleTraceApp(ttk.Frame):
         )
         self._labeled_entry(analysis, 5, "BG radius (px)", "background_radius_px")
 
+        model_frame = ttk.LabelFrame(self, text="Cellpose model", padding=10)
+        model_frame.grid(row=6, column=0, columnspan=3, sticky="ew", pady=6)
+        model_frame.columnconfigure(3, weight=1)
+        ttk.Label(model_frame, text="Model").grid(row=0, column=0, sticky="w", padx=4)
+        self.model_combo = ttk.Combobox(
+            model_frame,
+            textvariable=self.vars["cellpose_model"],
+            values=display_choices(),
+            state="readonly",
+            width=26,
+        )
+        self.model_combo.grid(row=0, column=1, sticky="w", padx=4)
+        self.model_combo.bind("<<ComboboxSelected>>", lambda _event: self._refresh_model_status())
+        self.download_button = ttk.Button(
+            model_frame, text="Download model", command=self._download_selected_model
+        )
+        self.download_button.grid(row=0, column=2, padx=4)
+        self.model_status = ttk.Label(model_frame, text="")
+        self.model_status.grid(row=0, column=3, sticky="w", padx=8)
+        ttk.Checkbutton(
+            model_frame,
+            text="Download automatically when missing",
+            variable=self.vars["auto_download_model"],
+        ).grid(row=1, column=0, columnspan=3, sticky="w", padx=4, pady=(8, 0))
+        self.model_progress = ttk.Progressbar(
+            model_frame, mode="determinate", maximum=100, length=280
+        )
+        self.model_progress.grid(row=1, column=3, sticky="ew", padx=8, pady=(8, 0))
+
         imported = ttk.Frame(self)
-        imported.grid(row=6, column=0, columnspan=3, sticky="ew", pady=3)
+        imported.grid(row=7, column=0, columnspan=3, sticky="ew", pady=3)
         imported.columnconfigure(1, weight=1)
         ttk.Label(imported, text="Optional cell-mask TIFF").grid(row=0, column=0, sticky="w")
         ttk.Entry(imported, textvariable=self.vars["imported_labels_path"]).grid(
@@ -253,7 +307,7 @@ class OrganelleTraceApp(ttk.Frame):
         ttk.Button(imported, text="Browse", command=self._choose_labels).grid(row=0, column=2)
 
         buttons = ttk.Frame(self)
-        buttons.grid(row=7, column=0, columnspan=3, sticky="ew", pady=10)
+        buttons.grid(row=8, column=0, columnspan=3, sticky="ew", pady=10)
         ttk.Button(buttons, text="Choose TIFF sequence", command=self._choose_sequence).pack(side="left", padx=(0, 6))
         ttk.Button(buttons, text="Inspect metadata", command=self._inspect).pack(side="left", padx=(0, 6))
         ttk.Button(buttons, text="Preview and select cell", command=self._preview).pack(side="left", padx=6)
@@ -262,10 +316,11 @@ class OrganelleTraceApp(ttk.Frame):
         self.run_button.pack(side="right")
 
         ttk.Label(self, textvariable=self.vars["status"]).grid(
-            row=8, column=0, columnspan=3, sticky="w", pady=(0, 4)
+            row=9, column=0, columnspan=3, sticky="w", pady=(0, 4)
         )
         self.log = ScrolledText(self, height=14, wrap="word", state="disabled")
-        self.log.grid(row=9, column=0, columnspan=3, sticky="nsew")
+        self.log.grid(row=10, column=0, columnspan=3, sticky="nsew")
+        self._refresh_model_status()
 
     def _file_row(self, row: int, label: str, key: str, command: Any) -> None:
         ttk.Label(self, text=label).grid(row=row, column=0, sticky="w", pady=3)
@@ -485,6 +540,59 @@ class OrganelleTraceApp(ttk.Frame):
 
         canvas.bind("<Button-1>", choose)
 
+    def _reset_progress(self) -> None:
+        self.model_progress.stop()
+        self.model_progress.configure(mode="determinate", value=0)
+
+    def _on_model_progress(self, sample: DownloadProgress) -> None:
+        fraction = sample.fraction
+        if fraction is None:
+            if self.model_progress.cget("mode") != "indeterminate":
+                self.model_progress.configure(mode="indeterminate")
+                self.model_progress.start(15)
+            self.vars["status"].set(
+                f"Downloading {sample.model} weights: {format_bytes(sample.downloaded)}"
+            )
+            return
+        if self.model_progress.cget("mode") != "determinate":
+            self.model_progress.stop()
+            self.model_progress.configure(mode="determinate")
+        self.model_progress.configure(value=fraction * 100)
+        total = f"/{format_bytes(sample.total)}" if sample.total else ""
+        self.vars["status"].set(
+            f"Downloading {sample.model} weights: "
+            f"{fraction * 100:.1f}% ({format_bytes(sample.downloaded)}{total}, "
+            f"{format_bytes(sample.rate_bytes_per_s)}/s, "
+            f"ETA {format_eta(sample.eta_seconds)})"
+        )
+
+    def _pump(
+        self,
+        channel: "queue.Queue[tuple[str, object]]",
+        on_done,
+        on_error,
+        interval: int = 100,
+    ) -> None:
+        """Drain a worker queue on the Tk thread; keeps the UI responsive."""
+
+        def check() -> None:
+            try:
+                while True:
+                    kind, payload = channel.get_nowait()
+                    if kind == "progress":
+                        self._on_model_progress(payload)  # type: ignore[arg-type]
+                    elif kind == "done":
+                        on_done(payload)
+                        return
+                    elif kind == "error":
+                        on_error(payload)
+                        return
+            except queue.Empty:
+                pass
+            self.after(interval, check)
+
+        self.after(interval, check)
+
     def _run(self) -> None:
         try:
             _, config_path = self._prepared_config()
@@ -494,16 +602,24 @@ class OrganelleTraceApp(ttk.Frame):
         image_path = self._input_source()
         output_path = self.vars["output_directory"].get()
         self.run_button.configure(state="disabled")
+        self._reset_progress()
         self.vars["status"].set("Analysis is running...")
         self._write_log("Starting analysis...\n")
+        channel: queue.Queue[tuple[str, object]] = queue.Queue()
 
         def worker() -> None:
             try:
-                output = run_pipeline(image_path, config_path, output_path)
-                self.after(0, lambda: self._finished(output))
+                output = run_pipeline(
+                    image_path,
+                    config_path,
+                    output_path,
+                    progress=lambda sample: channel.put(("progress", sample)),
+                )
+                channel.put(("done", output))
             except Exception as exc:
-                self.after(0, lambda exc=exc: self._failed(exc))
+                channel.put(("error", exc))
 
+        self._pump(channel, self._finished, self._failed)
         threading.Thread(target=worker, daemon=True).start()
 
     def _finished(self, output: Path) -> None:
@@ -522,6 +638,67 @@ class OrganelleTraceApp(ttk.Frame):
         self._write_log(f"ERROR: {exc}\n")
         messagebox.showerror("Analysis failed", str(exc))
 
+    def _refresh_model_status(self) -> None:
+        name = name_for_display(str(self.vars["cellpose_model"].get()))
+        directory = str(self.vars["cellpose_model_directory"].get() or "").strip() or None
+        path = cached_model_path(name, directory)
+        if path is not None:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = None
+            self.model_status.configure(text=f"cached: {format_bytes(size)}")
+            self.download_button.configure(text="Re-download")
+        else:
+            self.model_status.configure(
+                text=f"not cached in {model_directory(directory)}"
+            )
+            self.download_button.configure(text="Download model")
+
+    def _download_selected_model(self) -> None:
+        name = name_for_display(str(self.vars["cellpose_model"].get()))
+        directory = str(self.vars["cellpose_model_directory"].get() or "").strip() or None
+        self.download_button.configure(state="disabled")
+        self._reset_progress()
+        self.vars["status"].set(f"Downloading {name} weights...")
+        channel: queue.Queue[tuple[str, object]] = queue.Queue()
+
+        def worker() -> None:
+            try:
+                resolution = ensure_model(
+                    name,
+                    directory=directory,
+                    auto_download=True,
+                    progress=lambda sample: channel.put(("progress", sample)),
+                    force_download=False,
+                )
+                channel.put(("done", resolution))
+            except Exception as exc:
+                channel.put(("error", exc))
+
+        def done(resolution: Any) -> None:
+            self.download_button.configure(state="normal")
+            self.model_progress.configure(value=100)
+            self.vars["status"].set(
+                f"{resolution.name} is ready ({format_bytes(resolution.size_bytes)})."
+            )
+            self._write_log(
+                f"Cellpose model ready: {resolution.path}\n"
+                f"size={resolution.size_bytes} bytes\nsha256={resolution.sha256}\n"
+                "Record sha256 in segmentation.cellpose.expected_sha256 to pin it.\n"
+            )
+            self._refresh_model_status()
+
+        def failed(exc: Exception) -> None:
+            self.download_button.configure(state="normal")
+            self._reset_progress()
+            self.vars["status"].set("Model download failed.")
+            self._write_log(f"ERROR: {exc}\n")
+            messagebox.showerror("Model download failed", str(exc))
+
+        self._pump(channel, done, failed)
+        threading.Thread(target=worker, daemon=True).start()
+
     def _install_cellpose(self) -> None:
         if not messagebox.askyesno(
             "Install Cellpose",
@@ -529,6 +706,9 @@ class OrganelleTraceApp(ttk.Frame):
         ):
             return
         self.vars["status"].set("Installing Cellpose; this can take several minutes...")
+        self._reset_progress()
+        self.model_progress.configure(mode="indeterminate")
+        self.model_progress.start(15)
 
         def worker() -> None:
             process = subprocess.run(
@@ -539,13 +719,22 @@ class OrganelleTraceApp(ttk.Frame):
             )
             message = process.stdout + "\n" + process.stderr
             self.after(0, lambda: self._write_log(message))
-            if process.returncode == 0:
-                self.after(0, lambda: self.vars["status"].set("Cellpose installed."))
-                self.after(0, lambda: self.vars["segmentation_backend"].set("cellpose"))
-            else:
-                self.after(0, lambda: self.vars["status"].set("Cellpose installation failed."))
+            self.after(0, lambda: self._after_pip(process.returncode == 0))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _after_pip(self, ok: bool) -> None:
+        self._reset_progress()
+        if not ok:
+            self.vars["status"].set("Cellpose installation failed.")
+            return
+        self.vars["segmentation_backend"].set("cellpose")
+        self.vars["status"].set("Cellpose installed.")
+        self._write_log(
+            "Cellpose installed. Downloading the selected model next; "
+            "Cellpose itself would fetch it on first analysis with no progress bar.\n"
+        )
+        self._download_selected_model()
 
     def _write_log(self, message: str) -> None:
         self.log.configure(state="normal")

@@ -2,6 +2,19 @@
 
 All notable changes to Organelle Trace Core are documented here.
 
+## 0.2.0 - 2026-12-07
+
+- independent `model_manager` module for Cellpose weights: catalog, cache lookup,
+  resumable streaming download, optional SHA-256 pinning, and progress callbacks;
+- selectable Cellpose model (`cpdino`, `cpdino-vitb`, `cpsam_v2`, `cpsam`) in the
+  GUI dropdown, YAML config, and `--cellpose-model` CLI flag;
+- determinate download progress bar in the GUI and a single-line CLI reporter;
+- model name/checksum validation instead of Cellpose's silent fallback;
+- `provenance.json` now records the exact weight file, size, and SHA-256;
+- macOS/Linux bash launchers (`start_organelle_trace.sh`,
+  `START_ORGANELLE_TRACE.command`) with the same first-run setup flow as the
+  Windows `.bat`, plus `--setup-only`, `--python`, and `--reset` options.
+
 ## 0.1.0 - 2026-07-13
 
 First usable public alpha release.

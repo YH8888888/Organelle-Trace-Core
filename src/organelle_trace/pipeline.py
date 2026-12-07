@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import csv
 import hashlib
 import importlib.metadata
@@ -14,14 +15,15 @@ import numpy as np
 import yaml
 
 from . import __version__
-from .config import load_config, public_config
+from .config import load_config, public_config, validate_config
 from .io import read_tiff_input, write_label_tiff
+from .model_manager import ProgressCallback
 from .normalization import normalize
 from .preprocess import preprocess
 from .qc import apply_qc
 from .quantification import quantify
 from .report import write_report
-from .segmentation import segment_cells
+from .segmentation import resolve_cellpose_model, segment_cells
 from .tracking import track_cells
 from .visualization import write_overlay_outputs, write_preprocess_diagnostics
 
@@ -77,6 +79,16 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
             writer.writerow({key: _csv_value(row.get(key)) for key in fieldnames})
 
 
+def _apply_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
+    merged = copy.deepcopy(config)
+    for section, values in overrides.items():
+        if isinstance(values, dict) and isinstance(merged.get(section), dict):
+            merged[section] = _apply_overrides(merged[section], values)
+        else:
+            merged[section] = values
+    return merged
+
+
 def _versions() -> dict[str, str | None]:
     versions: dict[str, str | None] = {}
     for package in ("numpy", "scipy", "tifffile", "PyYAML", "cellpose", "h5py"):
@@ -99,11 +111,24 @@ def run_pipeline(
     image_path: str | Path | Sequence[str | Path],
     config_path: str | Path,
     output_directory: str | Path | None = None,
+    progress: ProgressCallback | None = None,
+    overrides: dict[str, Any] | None = None,
 ) -> Path:
     config = load_config(config_path)
+    if overrides:
+        config = _apply_overrides(config, overrides)
+        validate_config(config)
     image = read_tiff_input(image_path, config)
     preprocessed = preprocess(image, config)
-    labels = segment_cells(preprocessed, config)
+    resolution = None
+    if config["segmentation"]["backend"] == "cellpose":
+        # Resolve (and if necessary download) the weights once, outside the
+        # segmentation call, so a single progress stream covers the transfer and
+        # the provenance record can name the exact file that was used.
+        resolution = resolve_cellpose_model(config, progress=progress)
+    labels = segment_cells(
+        preprocessed, config, progress=progress, resolution=resolution
+    )
     tracking = track_cells(labels, config)
     quantified = quantify(image, preprocessed, tracking, config)
     normalize(quantified.rows, config)
@@ -132,6 +157,10 @@ def run_pipeline(
         "config_path": str(Path(config_path).resolve()),
         "config_sha256": _sha256(Path(config_path).resolve()),
         "selected_track_id": tracking.selected_track_id,
+        "segmentation": {
+            "backend": config["segmentation"]["backend"],
+            "model": resolution.provenance() if resolution is not None else None,
+        },
     }
     _write_json(output / "provenance.json", provenance)
     if len(image.source_paths) > 1:

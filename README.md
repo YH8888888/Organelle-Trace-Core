@@ -7,9 +7,9 @@ fluorescence over time in a tracked single cell. It deliberately separates the
 image used to find masks from the calibrated grayscale image used to measure
 intensity.
 
-0.1 版本的适用范围为二维图像加时间序列（2D + time）：
+0.2 版本的适用范围为二维图像加时间序列（2D + time）：
 
-The 0.1 scope is 2D + time:
+The 0.2 scope is 2D + time:
 
 - 支持 TIFF/OME-TIFF 输入，并可审查元数据及通过 YAML 手动覆盖；
 - TIFF/OME-TIFF input with metadata audit and manual YAML overrides;
@@ -18,6 +18,10 @@ The 0.1 scope is 2D + time:
 - 支持阈值法、导入掩膜、ilastik 概率图或预训练 Cellpose 模型进行细胞分割；
 - threshold, imported-mask, ilastik-probability, or pretrained Cellpose cell
   segmentation;
+- Cellpose 模型可在界面下拉框中切换（CPDINO / Cellpose-SAM），下载有进度条，
+  权重文件会记录 SHA-256 以便复现；
+- Cellpose models are selectable from a dropdown (CPDINO / Cellpose-SAM),
+  downloads show progress, and weight files are recorded by SHA-256;
 - 使用确定性的 IoU/距离算法进行追踪，也可导入外部追踪结果；
 - deterministic IoU/distance tracking with an import path for external tracks;
 - 支持全细胞、阈值阳性区域或 LoG 斑点三种细胞器测量方式；
@@ -58,6 +62,64 @@ files must have the same image size, channel count, and pixel type. Enter
 The output `input_sequence.csv` records the exact frame-to-filename mapping and
 SHA-256 hash of every source image.
 
+## macOS / Linux 最简使用方法 / Easiest macOS and Linux use
+
+macOS 不能运行 `.bat`。仓库提供了等价的 bash 启动器，首次运行会自动创建隔离环境，之后复用：
+
+macOS cannot run `.bat`. The repository ships an equivalent bash launcher that
+creates the isolated environment on first run and reuses it afterwards:
+
+1. 解压 ZIP。从浏览器下载的压缩包带有 quarantine 标记，先清一次，否则 Gatekeeper 会拦截启动：
+   Unzip, then clear the download quarantine flag once:
+   ```bash
+   xattr -dr com.apple.quarantine Organelle-Trace-Core
+   ```
+2. 双击 `START_ORGANELLE_TRACE.command`；或在终端中执行：
+   Double-click `START_ORGANELLE_TRACE.command`, or run it from a terminal:
+   ```bash
+   cd Organelle-Trace-Core
+   ./start_organelle_trace.sh
+   ```
+3. 首次启动会依次提示 `Using Python 3.x`、`Creating the local environment`、`Installing the analysis engine`，完成后自动打开窗口；后续启动直接进界面。
+   The first launch prints `Using Python 3.x`, `Creating the local environment`,
+   and `Installing the analysis engine`, then opens the window. Later launches
+   skip straight to the GUI.
+4. 若没有执行权限，先运行 `chmod +x start_organelle_trace.sh START_ORGANELLE_TRACE.command`。
+   If the shell reports `permission denied`, run
+   `chmod +x start_organelle_trace.sh START_ORGANELLE_TRACE.command` first.
+
+启动器参数 / launcher options:
+
+```bash
+./start_organelle_trace.sh --setup-only          # 只建环境，不启动窗口 / set up without launching
+./start_organelle_trace.sh --python /path/to/python3.12   # 指定解释器 / pick an interpreter
+./start_organelle_trace.sh --reset               # 删掉 .venv 重装 / rebuild the environment
+```
+
+手动等价命令 / manual equivalent:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
+python -m organelle_trace.gui
+```
+
+macOS 常见问题 / macOS troubleshooting:
+
+- **要求 Python 3.10+**：启动器按 `python3.13` → `python3` 顺序查找；系统自带的 3.9 会被拒绝。推荐用 [python.org 的 macOS 安装包](https://www.python.org/downloads/macos/)（自带 Tk），或 Homebrew 的 `python@3.12`。
+  Python 3.10+ is required (the system 3.9 is rejected). python.org's macOS
+  installer bundles Tk; Homebrew users need `brew install python-tk@3.12`.
+- **`ModuleNotFoundError: tkinter`**：Homebrew 的 Python 默认不含 Tk，安装 `python-tk@3.12`，或改用 python.org 版本。
+  Homebrew Python ships without Tk by default.
+- **Apple Silicon**：Cellpose 的 `gpu: true` 会自动使用 PyTorch 的 MPS 后端（无需 CUDA）；CPU 模式把 `gpu` 设为 `false`。
+  On Apple Silicon, `gpu: true` selects PyTorch's MPS backend; set it to
+  `false` for CPU.
+- **关闭终端窗口会退出界面**：`.command` 是前台进程，日志就显示在该窗口里；需要常驻可改用 `nohup ./start_organelle_trace.sh > /tmp/organelle-trace.log 2>&1 &`。
+  Closing the terminal window quits the GUI; use `nohup` to detach.
+- **环境位置**：`./.venv`（已在 `.gitignore` 中），删除它即完全重置。
+  The environment lives in `./.venv` and is gitignored; delete it to reset.
+
 预览操作还会把 `preview_frame0.png` 写入结果文件夹。如果预览窗口为空白，请直接打开这个 PNG 文件：
 
 The preview also writes `preview_frame0.png` into the results folder. If the
@@ -93,10 +155,12 @@ Python 3.10 or newer must be installed once. No PowerShell activation or typed
 commands are required. The launcher creates an isolated environment inside the
 extracted folder and reuses it on later launches.
 
-**Install Cellpose（安装 Cellpose）**按钮是可选的。Cellpose 和 PyTorch 的体积远大于 Core，因此只会在用户主动选择时下载。
+**Install Cellpose（安装 Cellpose）**按钮是可选的。Cellpose 和 PyTorch 的体积远大于 Core，因此只会在用户主动选择时下载。安装完成后启动器会立即下载当前选中的模型权重，进度条显示百分比、已下载字节、速度与剩余时间。
 
 The **Install Cellpose** button is optional. Cellpose and PyTorch are much
-larger than Core, so they are downloaded only when requested.
+larger than Core, so they are downloaded only when requested. After the packages
+are installed the launcher immediately fetches the selected model weights; the
+progress bar reports percentage, bytes transferred, speed, and ETA.
 
 ## 安装 / Installation
 
@@ -119,6 +183,72 @@ Fiji、TrackMate、ilastik 和 Bio-Formats 仍属于外部应用程序，本项�
 
 Fiji, TrackMate, ilastik, and Bio-Formats remain external applications and are
 not redistributed by this project.
+
+## Cellpose 模型 / Cellpose models
+
+权重下载由独立模块 `organelle_trace.model_manager` 负责，不依赖 Cellpose 自身的加载器：它会解析名称、下载到缓存目录、校验可选 SHA-256，并在缺失时明确报错，而不是像 Cellpose 那样静默切换到默认模型。本项目内置的模型名与 Cellpose 4.2.1.1 的 `MODEL_NAMES` 一致：
+
+Weight download is handled by the standalone `organelle_trace.model_manager`
+module rather than Cellpose's own loader: it resolves names, downloads into the
+cache, verifies an optional SHA-256, and fails loudly instead of silently
+falling back to a default model the way Cellpose does. The built-in names match
+Cellpose 4.2.1.1's `MODEL_NAMES`:
+
+| 名称 / name | 家族 / family | 主干 / backbone | 说明 / notes |
+| --- | --- | --- | --- |
+| `cpsam_v2` | cpsam | SAM ViT-L | 默认；无额外依赖 / default, no extra dependency |
+| `cpsam` | cpsam | SAM ViT-L | 旧版权重，便于复现历史结果 / original weights for older comparisons |
+| `cpdino` | cpdino | DINOv3 ViT-L | 最新的 DINOv3 家族模型 / newest DINOv3 family model |
+| `cpdino-vitb` | cpdino | DINOv3 ViT-B | 更省内存的 DINOv3 变体 / smaller DINOv3 variant |
+
+注意：Cellpose 当前并没有发布名为 `cpdino_v2` 的权重；`v2` 后缀属于 `cpsam_v2`，`cpdino` 本身就是 DINOv3 家族的最新命名。若上游以后新增名字，可用 `allow_unknown_model: true` 透传，或在该模块的目录中增加一条记录。
+
+Note: Cellpose does not currently publish weights named `cpdino_v2`; the `v2`
+suffix belongs to `cpsam_v2`, and `cpdino` is itself the newest name in the
+DINOv3 family. If upstream adds a name later, pass it through with
+`allow_unknown_model: true` or add one entry to the catalog.
+
+CPDINO 系列使用 DINOv3 主干，`[cellpose]` 额外依赖不含它，需要先安装：
+
+The CPDINO models use the DINOv3 backbone, which the `[cellpose]` extra does not
+include:
+
+```bash
+pip install git+https://github.com/facebookresearch/dinov3
+```
+
+命令行管理 / CLI:
+
+```bash
+organelle-trace models list                       # 目录、缓存状态、大小 / catalog and cache state
+organelle-trace models download cpdino            # 带进度条下载 / download with a progress bar
+organelle-trace models path cpsam_v2              # 打印本地路径和 SHA-256 / local path plus SHA-256
+organelle-trace run movie.ome.tif --config run.yaml --cellpose-model cpdino
+```
+
+配置 / configuration:
+
+```yaml
+segmentation:
+  backend: cellpose
+  cellpose:
+    model: cpsam_v2            # 目录中的名字，或本地 .pth 绝对路径 / catalog name or local .pth path
+    model_directory: null      # 覆盖缓存目录 / override the cache directory
+    auto_download: true        # false 时缺权重直接报错 / fail instead of downloading
+    expected_sha256: null      # 固定权重，防止上游漂移 / pin the weights
+    allow_unknown_model: false # 允许透传上游新名字 / pass through a new upstream name
+```
+
+缓存位置依次取 `ORGANELLE_TRACE_MODEL_DIR`、`CELLPOSE_LOCAL_MODELS_PATH`、`~/.cellpose/models`，因此已由 Cellpose 图形界面下载过的权重会被直接复用。下载先写入 `<名称>.part`，校验通过后再原子替换，中断不会留下看似完整的半截文件；支持 `Range` 续传。每次运行的 `provenance.json` 会记录 `segmentation.model`（名称、路径、字节数、SHA-256、是否本次下载），配合 `expected_sha256` 可固定上游模型版本。
+
+The cache is resolved from `ORGANELLE_TRACE_MODEL_DIR`, then
+`CELLPOSE_LOCAL_MODELS_PATH`, then `~/.cellpose/models`, so weights already
+fetched by the Cellpose GUI are reused. Downloads go to `<name>.part` and are
+atomically moved into place after verification, so an interrupted run never
+leaves a truncated file that looks cached; `Range` resume is supported. Each run
+records `segmentation.model` in `provenance.json` (name, path, bytes, SHA-256,
+whether it was downloaded), which together with `expected_sha256` pins the exact
+upstream weights.
 
 ## 快速开始 / Quick start
 
@@ -204,9 +334,9 @@ Every segmenter returns a label image `uint32[T,Y,X]`, with zero as background.
 Every tracker returns rows with `track_id`, `frame`, `label_id`, and link/QC
 information. Quantification is backend-independent.
 
-由于 0.1 版本每次只定量一个选定细胞，包含多条轨迹的视频必须设置 `tracking.target.initial_point_xy: [x, y]` 或 `tracking.target.initial_label`。该坐标点按第 0 帧解释，并且必须位于目标细胞掩膜内部。
+由于 0.2 版本每次只定量一个选定细胞，包含多条轨迹的视频必须设置 `tracking.target.initial_point_xy: [x, y]` 或 `tracking.target.initial_label`。该坐标点按第 0 帧解释，并且必须位于目标细胞掩膜内部。
 
-Because 0.1 quantifies one selected cell, a movie with multiple tracks must set
+Because 0.2 quantifies one selected cell, a movie with multiple tracks must set
 either `tracking.target.initial_point_xy: [x, y]` or
 `tracking.target.initial_label`. The point is interpreted in frame 0 and must
 fall inside the desired cell mask.

@@ -10,6 +10,14 @@ import tifffile
 from .data import PreprocessResult
 from .exceptions import ConfigurationError, MetadataError, OptionalDependencyError
 from .io import _canonicalize
+from .model_manager import (
+    DEFAULT_MODEL,
+    ModelResolution,
+    ProgressCallback,
+    ensure_model,
+    model_spec,
+    require_backend_dependency,
+)
 
 
 def otsu_threshold(image: np.ndarray, bins: int = 256) -> float:
@@ -171,7 +179,31 @@ def _ilastik_segment(settings: dict[str, Any]) -> np.ndarray:
     return output
 
 
-def _cellpose_segment(frames: np.ndarray, settings: dict[str, Any]) -> np.ndarray:
+def resolve_cellpose_model(
+    config: dict[str, Any], progress: ProgressCallback | None = None
+) -> ModelResolution:
+    """Resolve the configured Cellpose model to a verified local weight file."""
+
+    settings = config["segmentation"]["cellpose"]
+    requested = str(settings.get("model", DEFAULT_MODEL))
+    # Check the backbone package before touching the network: a missing dinov3
+    # would otherwise surface only after a multi-gigabyte download.
+    require_backend_dependency(model_spec(requested))
+    return ensure_model(
+        requested,
+        directory=settings.get("model_directory"),
+        auto_download=bool(settings.get("auto_download", True)),
+        expected_sha256=settings.get("expected_sha256"),
+        progress=progress,
+    )
+
+
+def _cellpose_segment(
+    frames: np.ndarray,
+    settings: dict[str, Any],
+    progress: ProgressCallback | None = None,
+    resolution: ModelResolution | None = None,
+) -> np.ndarray:
     try:
         from cellpose import models
     except ImportError as exc:
@@ -179,8 +211,10 @@ def _cellpose_segment(frames: np.ndarray, settings: dict[str, Any]) -> np.ndarra
             "Cellpose backend requested; install organelle-trace-core[cellpose]"
         ) from exc
     cp = settings["cellpose"]
+    if resolution is None:
+        resolution = resolve_cellpose_model({"segmentation": settings}, progress=progress)
     model = models.CellposeModel(
-        gpu=bool(cp.get("gpu", False)), pretrained_model=str(cp.get("model", "cpsam_v2"))
+        gpu=bool(cp.get("gpu", False)), pretrained_model=str(resolution.path)
     )
     result = model.eval(
         [frame.astype(np.float32) for frame in frames],
@@ -192,7 +226,12 @@ def _cellpose_segment(frames: np.ndarray, settings: dict[str, Any]) -> np.ndarra
     return np.asarray(masks, dtype=np.uint32)
 
 
-def segment_cells(preprocessed: PreprocessResult, config: dict[str, Any]) -> np.ndarray:
+def segment_cells(
+    preprocessed: PreprocessResult,
+    config: dict[str, Any],
+    progress: ProgressCallback | None = None,
+    resolution: ModelResolution | None = None,
+) -> np.ndarray:
     settings = config["segmentation"]
     backend = settings["backend"]
     if backend == "threshold":
@@ -202,7 +241,12 @@ def segment_cells(preprocessed: PreprocessResult, config: dict[str, Any]) -> np.
     elif backend == "ilastik":
         labels = _ilastik_segment(settings)
     elif backend == "cellpose":
-        labels = _cellpose_segment(preprocessed.segmentation_view, settings)
+        labels = _cellpose_segment(
+            preprocessed.segmentation_view,
+            settings,
+            progress=progress,
+            resolution=resolution,
+        )
     else:  # configuration validation should make this unreachable
         raise ConfigurationError(f"Unknown segmentation backend {backend!r}")
     if labels.shape != preprocessed.segmentation_view.shape:

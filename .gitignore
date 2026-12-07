@@ -9,3 +9,4 @@ build/
 examples/demo.ome.tif
 examples/results/
 
+.DS_Store
