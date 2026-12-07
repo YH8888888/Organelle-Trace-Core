@@ -446,6 +446,33 @@ In the GUI, the **Target cell #** field can replace clicking: use **Preview and
 select cell** to see the numbered overlay, then type the number. An unknown
 number fails fast and lists the available numbers.
 
+## 作为 AI skill 使用 / Use as an AI skill
+
+`skills/organelle-trace-core/` 是一个自包含的 agent skill：`SKILL.md` 加上参考文档和两个脚本。加载它的 AI 可以直接按流程操作这个流水线，不必先读源码。
+
+`skills/organelle-trace-core/` is a self-contained agent skill: `SKILL.md` plus
+reference documents and two helper scripts. An agent that loads it can drive the
+pipeline without reading the source first.
+
+- `SKILL.md`：frontmatter（`name`、`description`）与六步工作流程；
+- `SKILL.md`: frontmatter (`name`, `description`) and the six-step workflow;
+- `references/config-reference.md`：每个配置键的类型、默认值与约束；
+- `references/config-reference.md`: every config key with type, default, and constraint;
+- `references/outputs.md`：输出文件地图与测量列含义；
+- `references/outputs.md`: output file map and the measurement column glossary;
+- `references/troubleshooting.md`：症状 → 原因 → 处理；
+- `references/troubleshooting.md`: symptom → cause → fix;
+- `scripts/check_ready.py`：以 JSON 报告环境与模型缓存状态（不下载任何东西）；
+- `scripts/check_ready.py`: JSON readiness report, downloads nothing;
+- `scripts/summarize_outputs.py`：以 JSON 概括一个结果文件夹。
+- `scripts/summarize_outputs.py`: JSON summary of a results folder.
+
+把这个目录放到你的 agent 读取 skill 的位置即可，例如 `~/.claude/skills/organelle-trace-core` 或所用 harness 的 skills 目录。请保留整个目录：参考文档是按需加载的。
+
+Copy the directory wherever your agent looks for skills, e.g.
+`~/.claude/skills/organelle-trace-core` or your harness's skills directory. Keep
+the whole directory: the references are loaded on demand.
+
 ## 用于生物学研究前的验证 / Validation before biological use
 
 请建立一套具有代表性的验证集，涵盖不同成像日期、信号水平、背景、细胞密度、边缘情况和处理组。将掩膜与轨迹同人工标注的真实值进行比较，并将荧光数值同参数固定的 Fiji 工作流程进行比较。不能把视觉上看似合理的叠加图视为验证结果。

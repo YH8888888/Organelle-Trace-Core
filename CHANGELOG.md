@@ -4,6 +4,12 @@ All notable changes to Organelle Trace Core are documented here.
 
 ## Unreleased
 
+- `skills/organelle-trace-core/`: a self-contained agent skill (`SKILL.md`,
+  config/output/troubleshooting references, and readiness plus
+  results-summary scripts) so an AI agent can run and interpret the pipeline
+  without reading the source; covered by `tests/test_skill_package.py`;
+- fix: `organelle_trace.__version__` reported `0.1.0` while the distribution was
+  `0.2.0`, so `provenance.json` recorded the wrong software version;
 - cell numbering: every tracked cell is labelled with its stable track id on the
   overlay movie and previews, using a built-in 5x7 bitmap font (no new
   dependencies);
