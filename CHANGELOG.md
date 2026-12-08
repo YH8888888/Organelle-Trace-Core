@@ -4,6 +4,11 @@ All notable changes to Organelle Trace Core are documented here.
 
 ## Unreleased
 
+- `scripts/install_dinov3.ps1`: one-command installer for the `cpdino`
+  backbone dependency; picks the repository interpreter, redirects pip's temp
+  and cache into a writable directory, falls back to copying the pure-Python
+  package into `site-packages` when pip cannot build, and verifies the import
+  before reporting success;
 - `organelle-trace models list` marks a cached weight file as `unusable` and
   prints the missing backbone dependency, because `cpdino`/`cpdino-vitb` can be
   cached yet fail later with Cellpose's bare `NameError: name 'dinov3_vitl16'`;

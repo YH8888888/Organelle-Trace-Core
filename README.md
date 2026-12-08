@@ -183,6 +183,41 @@ pip install -e '.[cellpose]'
 pip install -e '.[ilastik]'
 ```
 
+### CPDINO 的额外依赖 / Extra dependency for CPDINO
+
+`cpdino` 和 `cpdino-vitb` 还需要一个不在 PyPI 上的 `dinov3` 包。缺它时 cellpose 只会抛出一句含义不清的 `NameError: name 'dinov3_vitl16' is not defined`，而模型权重可能早已下载完成——**权重存在不等于能用**。`organelle-trace models list` 会把这种状态标成 `cached, unusable`。
+
+`cpdino` and `cpdino-vitb` additionally need the `dinov3` package, which is not
+on PyPI. Without it Cellpose only raises a bare
+`NameError: name 'dinov3_vitl16' is not defined`, possibly after the weights were
+already downloaded — a cached weight file is not a usable model.
+`organelle-trace models list` marks that state as `cached, unusable`.
+
+Windows 下一条命令搞定（会自动选解释器、避开不可写的 `%TEMP%`、失败时回退到复制安装）：
+
+One command on Windows (picks the interpreter, works around an unwritable
+`%TEMP%`, and falls back to copying when pip cannot build):
+
+```powershell
+.\scripts\install_dinov3.ps1
+```
+
+其他平台或其他解释器 / other platforms or interpreters:
+
+```bash
+git clone --depth 1 https://github.com/facebookresearch/dinov3
+pip install --no-deps ./dinov3
+```
+
+`--no-deps` 是必要的：dinov3 声明的依赖会再拖一份 PyTorch 进来。
+
+`--no-deps` matters: dinov3's declared dependencies would pull a second PyTorch.
+
+不想装 dinov3 时，用 `cpsam_v2` 即可。在示例图（1760 × 1760，9 个细胞）上两者结果一致。
+
+When you would rather not install dinov3, use `cpsam_v2`; on the reference
+1760 x 1760 example both models found the same 9 cells.
+
 Fiji、TrackMate、ilastik 和 Bio-Formats 仍属于外部应用程序，本项目不对其进行再分发。
 
 Fiji, TrackMate, ilastik, and Bio-Formats remain external applications and are

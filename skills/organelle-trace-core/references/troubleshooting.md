@@ -57,9 +57,17 @@ cells blink out for a frame or two.
 
 ### Installing the DINOv3 backbone behind a firewall
 
-`pip install git+https://github.com/facebookresearch/dinov3` is the documented
-path, but it needs both PyPI and GitHub to be reachable, and pip has to write to
-a temp directory it can actually use. When it fails, do it in two steps:
+On Windows, run the repository's installer first — it picks the interpreter,
+points pip's temp and cache at a writable directory, and falls back to copying
+if pip cannot build:
+
+```powershell
+.\scripts\install_dinov3.ps1
+```
+
+The manual path is `pip install git+https://github.com/facebookresearch/dinov3`,
+but it needs both PyPI and GitHub to be reachable, and pip has to write to a
+temp directory it can actually use. When it fails, do it in two steps:
 
 ```bash
 git clone --depth 1 https://github.com/facebookresearch/dinov3

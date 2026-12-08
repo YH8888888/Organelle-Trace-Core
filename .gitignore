@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 .deps/
+.dinov3-build/
 dist/
 build/
 *.egg-info/
