@@ -257,16 +257,29 @@ def name_for_display(display: str) -> str:
     return display
 
 
+def backend_dependency_error(spec: ModelSpec | None) -> str | None:
+    """Return an actionable message when a model's backbone package is missing.
+
+    Kept separate from :func:`require_backend_dependency` so status listings can
+    report the same verdict without raising.
+    """
+
+    if spec is None or not spec.requires_dinov3:
+        return None
+    if importlib.util.find_spec("dinov3") is not None:
+        return None
+    return (
+        f"Model {spec.name!r} uses the {spec.backbone} backbone, but the dinov3 "
+        f"package is not installed. Install it with: {DINOV3_HINT}"
+    )
+
+
 def require_backend_dependency(spec: ModelSpec | None) -> None:
     """Fail before a multi-gigabyte download if the backbone package is missing."""
 
-    if spec is None or not spec.requires_dinov3:
-        return
-    if importlib.util.find_spec("dinov3") is None:
-        raise OptionalDependencyError(
-            f"Model {spec.name!r} uses the {spec.backbone} backbone; install it with: "
-            f"{DINOV3_HINT}"
-        )
+    message = backend_dependency_error(spec)
+    if message is not None:
+        raise OptionalDependencyError(message)
 
 
 def _load_checksum_cache(directory: Path) -> dict[str, dict[str, object]]:

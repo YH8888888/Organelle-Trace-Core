@@ -4,6 +4,13 @@ All notable changes to Organelle Trace Core are documented here.
 
 ## Unreleased
 
+- `organelle-trace models list` marks a cached weight file as `unusable` and
+  prints the missing backbone dependency, because `cpdino`/`cpdino-vitb` can be
+  cached yet fail later with Cellpose's bare `NameError: name 'dinov3_vitl16'`;
+- the GUI **Download model** button checks the backbone package before starting a
+  1.2 GB transfer instead of failing afterwards;
+- troubleshooting gains a firewall-proof DINOv3 install recipe (`git clone` +
+  `pip install --no-deps`) and the "cached but unusable" distinction;
 - `skills/organelle-trace-core/`: a self-contained agent skill (`SKILL.md`,
   config/output/troubleshooting references, and readiness plus
   results-summary scripts) so an AI agent can run and interpret the pipeline

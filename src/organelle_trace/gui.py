@@ -26,12 +26,14 @@ from .model_manager import (
     DEFAULT_MODEL,
     MODEL_CATALOG,
     DownloadProgress,
+    backend_dependency_error,
     cached_model_path,
     display_choices,
     ensure_model,
     format_bytes,
     format_eta,
     model_directory,
+    model_spec,
     name_for_display,
 )
 from .pipeline import run_pipeline
@@ -678,6 +680,14 @@ class OrganelleTraceApp(ttk.Frame):
     def _download_selected_model(self) -> None:
         name = name_for_display(str(self.vars["cellpose_model"].get()))
         directory = str(self.vars["cellpose_model_directory"].get() or "").strip() or None
+        # Check the backbone package first: without this, CPDINO downloads 1.2 GB
+        # and only fails later, inside Cellpose, with a bare NameError.
+        blocker = backend_dependency_error(model_spec(name))
+        if blocker is not None:
+            self.vars["status"].set(f"{name} needs an extra package.")
+            self._write_log(f"ERROR: {blocker}\n")
+            messagebox.showerror("Missing dependency", blocker)
+            return
         self.download_button.configure(state="disabled")
         self._reset_progress()
         self.vars["status"].set(f"Downloading {name} weights...")

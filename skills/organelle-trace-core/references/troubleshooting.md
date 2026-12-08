@@ -46,11 +46,42 @@ cells blink out for a frame or two.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `Cellpose backend requested; install organelle-trace-core[cellpose]` | Optional extra absent | `pip install -e ".[cellpose]"` |
-| `Could not import CPDINO, run pip install git+…dinov3` | `cpdino` needs the DINOv3 backbone package | Install `dinov3`, or use `cpsam_v2` / `cpsam` |
+| `Model 'cpdino' uses the DINOv3 ViT-L backbone, but the dinov3 package is not installed` | `cpdino` / `cpdino-vitb` need the separate DINOv3 package | Install it (below), or measure with `cpsam_v2` |
+| `NameError: name 'dinov3_vitl16' is not defined` | Same missing package, but reported by Cellpose instead of Core: `cellpose/vit.py` swallows the import error | Same fix; prefer `organelle-trace models list`, which now marks such models `unusable` |
+| `models list` says `cached` but the run fails | A weight file can be present while its backbone package is missing | Treat `cached, unusable` as not installed |
 | First run appears to hang | ~1.2 GB weight download | `organelle-trace models list` to see cache state; `models download NAME` to watch progress |
 | `--no-model-download` fails immediately | Weight missing and downloads disabled | Download once, or point `--model-dir` at an existing cache |
 | Model name rejected at validation | Not in the catalog (`cpsam_v2`, `cpsam`, `cpdino`, `cpdino-vitb`) | Use a catalog name, a local `.pth`, or set `allow_unknown_model: true` deliberately |
+| Everything is slow, `torch.cuda.is_available()` is `False` | CPU-only PyTorch build | Expect minutes per frame; install a CUDA build of torch for GPU inference |
 | GPU not used | `gpu: true` but no CUDA runtime | On Windows install a CUDA-enabled PyTorch; on Apple Silicon `gpu: true` selects MPS automatically |
+
+### Installing the DINOv3 backbone behind a firewall
+
+`pip install git+https://github.com/facebookresearch/dinov3` is the documented
+path, but it needs both PyPI and GitHub to be reachable, and pip has to write to
+a temp directory it can actually use. When it fails, do it in two steps:
+
+```bash
+git clone --depth 1 https://github.com/facebookresearch/dinov3
+pip install --no-deps ./dinov3        # --no-deps avoids re-resolving torch
+```
+
+`--no-deps` is the important part: dinov3's declared dependencies can drag in a
+second PyTorch build. Dinov3 is pure Python, so it installs in seconds.
+
+If even `pip install <local dir>` dies on a temp-directory permission error,
+a working fallback is to copy the package into the environment and verify it:
+
+```bash
+cp -r dinov3 <venv>/Lib/site-packages/dinov3      # Windows
+python -c "from dinov3.hub.backbones import dinov3_vitl16; print('ok')"
+```
+
+Then `organelle-trace models list` should stop printing `unusable` for `cpdino`.
+
+On the reference 1760 x 1760 example, `cpsam_v2` and `cpdino` both found the same
+9 cells, so switching model is a legitimate way to unblock yourself when the
+backbone package cannot be installed.
 
 ## Presentation
 

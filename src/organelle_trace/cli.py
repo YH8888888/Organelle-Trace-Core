@@ -9,6 +9,7 @@ from .config import load_config
 from .exceptions import OrganelleTraceError
 from .model_manager import (
     TextProgress,
+    backend_dependency_error,
     catalog_names,
     ensure_model,
     format_bytes,
@@ -88,13 +89,24 @@ def _models_list(model_dir: Path | None) -> int:
     header = f"{'name':<12} {'family':<7} {'status':<22} description"
     print(header)
     print("-" * len(header))
+    blocked: list[str] = []
     for status in list_models(directory):
         state = (
             f"cached ({format_bytes(status.size_bytes)})"
             if status.cached
             else "not downloaded"
         )
+        blocker = backend_dependency_error(status.spec)
+        if blocker is not None:
+            # A cached weight file is not the same thing as a usable model.
+            state += ", unusable"
+            blocked.append(f"  {status.spec.name}: {blocker}")
         print(f"{status.spec.name:<12} {status.spec.family:<7} {state:<22} {status.spec.summary}")
+    if blocked:
+        print()
+        print("Missing dependency:")
+        for line in blocked:
+            print(line)
     print()
     print(
         "Download with: organelle-trace models download <name> "
