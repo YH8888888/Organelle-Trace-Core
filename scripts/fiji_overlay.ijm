@@ -1,46 +1,101 @@
-// Draw the same overlay as organelle_trace.visualization.build_overlay.
+// Headless overlay matching organelle_trace.visualization.build_overlay.
 //
-// Open the background-corrected cell image (32-bit or 8-bit) as the active
-// image, and pass the label map (track ids, 0 = background) as the second
-// argument via the variables below. Default: only targetId is drawn. Set
-// labelAll to true to number every cell when you are still choosing a target.
+// Argument, fields separated by | :
+//   base.tif|labels.tif|output.png|targetId|labelAll
 //
-//   boundary = label minus Minimum(1 px), then Maximum twice
-//   boundary to RGB, multiplied by green, Max-composited onto the base
-//   base = Enhance Contrast saturated=0.35, gamma 0.60
-//   target interior filled magenta; its number is the stable track id
+// labelAll is the word true or false. targetId is the stable track id.
+// false (the default) draws only that cell. true numbers every cell's outline.
+//
+//   base: Enhance Contrast saturated=0.35, apply the range, gamma 0.60, RGB
+//   edge: label minus Minimum 1 px, then Maximum twice
+//   edge painted with the Green LUT and max-composited
+//   target interior filled magenta, then the green edge is composited again
+//     so the outline stays on top of the fill
 
-labelAll = false;
+setBatchMode(true);
+args = getArgument();
+parts = split(args, "|");
+if (parts.length < 3)
+    exit("usage: base.tif|labels.tif|output.png|targetId|labelAll");
+basePath = parts[0];
+labelPath = parts[1];
+outPath = parts[2];
 targetId = 1;
+labelAll = false;
+if (parts.length > 3 && lengthOf(parts[3]) > 0)
+    targetId = parseInt(parts[3]);
+if (parts.length > 4 && parts[4] == "true")
+    labelAll = true;
 
-base = getImageID();
-// The label map must already be the other open image titled "labels".
-selectWindow("labels");
-run("32-bit");
-run("Duplicate...", "title=work");
-if (!labelAll && targetId > 0) {
-    run("Macro...", "code=[v = (v==" + targetId + ") ? v : 0] stack");
-}
-run("Minimum...", "radius=1");
-imageCalculator("Difference create", "work", "labels");
-selectWindow("Result of work");
-rename("edge");
-setThreshold(1, 1e12);
-run("Convert to Mask");
-run("Maximum...", "radius=1");
-run("Maximum...", "radius=1");
-run("RGB Color");
-run("Macro...", "code=[if (v>0) {r=0; g=255; b=0;}]");
-selectImage(base);
+open(basePath);
+rename("base");
 run("Enhance Contrast...", "saturated=0.35");
+getMinAndMax(dmin, dmax);
+setMinAndMax(dmin, dmax);
+run("8-bit");
 run("Gamma...", "value=0.60");
 run("RGB Color");
-run("Max...", "image1=[" + getTitle() + "] image2=edge create");
-// Magenta fill of the target is applied by the Python pipeline; repeat here
-// if a binary mask titled "target" is open:
-if (isOpen("target")) {
-    selectWindow("target");
-    run("RGB Color");
-    run("Macro...", "code=[if (v>0) {r=255; g=35; b=210;}]");
-    run("Max...", "image1=Result image2=target create");
+
+open(labelPath);
+rename("labels");
+run("32-bit");
+run("Duplicate...", "title=keep");
+if (!labelAll && targetId > 0) {
+    selectWindow("keep");
+    run("Macro...", "code=v=(v==" + targetId + ")*v");
 }
+selectWindow("keep");
+run("Duplicate...", "title=eroded");
+selectWindow("eroded");
+run("Minimum...", "radius=1");
+imageCalculator("Subtract create 32-bit", "keep", "eroded");
+selectWindow("Result of keep");
+rename("edge");
+run("Macro...", "code=v=(v>0)*255");
+run("8-bit");
+run("Maximum...", "radius=1");
+run("Maximum...", "radius=1");
+run("Green");
+run("RGB Color");
+
+if (targetId > 0) {
+    selectWindow("labels");
+    run("Duplicate...", "title=target");
+    selectWindow("target");
+    run("Macro...", "code=v=(v==" + targetId + ")*255");
+    run("8-bit");
+    setThreshold(1, 255);
+    run("Create Selection");
+    selectWindow("base");
+    run("Restore Selection");
+    setForegroundColor(255, 35, 210);
+    run("Fill");
+    run("Select None");
+    rename("filled");
+} else {
+    selectWindow("base");
+    rename("filled");
+}
+selectWindow("filled");
+imageCalculator("Max create", "filled", "edge");
+selectWindow("Result of filled");
+rename("final");
+selectWindow("final");
+if (targetId > 0) {
+    selectWindow("target");
+    setThreshold(1, 255);
+    run("Create Selection");
+    run("Set Measurements...", "centroid redirect=None decimal=3");
+    run("Measure");
+    cx = getResult("X", nResults - 1);
+    cy = getResult("Y", nResults - 1);
+    selectWindow("final");
+    setColor(255, 230, 0);
+    setFont("SansSerif", 28, "antialiased");
+    drawString("" + targetId, cx - 8, cy - 14);
+    drawLine(cx - 10, cy, cx + 10, cy);
+    drawLine(cx, cy - 10, cx, cy + 10);
+}
+selectWindow("final");
+saveAs("PNG", outPath);
+eval("js", "java.lang.System.exit(0);");

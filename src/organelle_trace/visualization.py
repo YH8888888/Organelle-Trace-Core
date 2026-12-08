@@ -126,7 +126,9 @@ def build_overlay(
     numbering = _cell_number_settings(config)
     # The overlay shows the same background-corrected intensity branch used by
     # organelle detection. Raw registered pixels remain untouched elsewhere.
-    base = _display_uint8(np.maximum(preprocessed.measurement[:, channel, 0], 0.0))
+    # Keep the negative tail of the residual. ImageJ Enhance Contrast uses it
+    # to lift the background; clipping at zero first leaves the field black.
+    base = _display_uint8(preprocessed.measurement[:, channel, 0])
     overlay = np.repeat(base[..., None], 3, axis=-1)
     selected = tracking.selected_track_id
     rows = [
@@ -144,9 +146,7 @@ def build_overlay(
         rgb = overlay[frame]
         organelles = quantified.organelle_labels[frame] > 0
         if np.any(organelles):
-            original = rgb[organelles].astype(np.float32)
-            magenta = np.asarray([255, 35, 210], dtype=np.float32)
-            rgb[organelles] = np.uint8(0.4 * original + 0.6 * magenta)
+            rgb[organelles] = (255, 35, 210)
 
         labels_frame = tracking.tracked_labels[frame]
         # No chosen target (a catalogue run) has to show every cell, or there

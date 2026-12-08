@@ -37,6 +37,31 @@ def test_install_reports_when_pip_cannot_be_started(monkeypatch) -> None:
     assert "handle is invalid" in message
 
 
+def test_install_uses_the_next_pypi_index_when_the_first_fails(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        failed = len(calls) == 1
+
+        class _Result:
+            returncode = 1 if failed else 0
+            stdout = "" if failed else "ok"
+            stderr = "no such index" if failed else ""
+
+        return _Result()
+
+    monkeypatch.setattr("organelle_trace.gui.subprocess.run", fake_run)
+    monkeypatch.setenv(
+        "ORGANELLE_TRACE_PYPI_INDEXES",
+        "https://pypi.org/simple,https://pypi.tuna.tsinghua.edu.cn/simple",
+    )
+    ok, message = install_cellpose_blocking()
+    assert ok is True
+    assert "pypi.tuna.tsinghua.edu.cn" in message
+    assert calls[1][calls[1].index("--index-url") + 1].startswith("https://pypi.tuna")
+
+
 def test_install_decodes_pip_output_without_raising(monkeypatch) -> None:
     captured: dict[str, object] = {}
 

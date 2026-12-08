@@ -19,7 +19,7 @@ def test_backend_dependency_error_never_raises() -> None:
         assert message is not None
         assert "dinov3" in message
         # The hint has to be copy-pasteable, not just a package name.
-        assert "pip install" in message
+        assert "organelle_trace.dinov3_setup" in message
     else:
         assert message is None
 

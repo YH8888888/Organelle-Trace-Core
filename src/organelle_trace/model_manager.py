@@ -43,8 +43,12 @@ MODEL_URL_ENV = "ORGANELLE_TRACE_MODEL_URL"
 MODEL_URLS_ENV = "ORGANELLE_TRACE_MODEL_URLS"
 HF_ENDPOINT_ENV = "HF_ENDPOINT"
 UPSTREAM_BASE_URL = "https://huggingface.co/mouseland/cellpose-sam/resolve/main/"
-# huggingface.co is often unreachable from mainland China. hf-mirror.com is the
-# mirror those networks already use for Hugging Face; it is only a fallback.
+# This host does not redirect to the huggingface.co website. From this network
+# it 302s straight to Hugging Face's file CDN (us.aws.cdn.hf.co) and the body
+# is the real checkpoint. It is not an independent copy of the file.
+SUFY_BASE_URL = "https://hf-cdn.sufy.com/mouseland/cellpose-sam/resolve/main/"
+# hf-mirror.com often answers 308 back to huggingface.co. It is last, and a
+# redirect onto a host that already failed is not followed.
 MIRROR_BASE_URL = "https://hf-mirror.com/mouseland/cellpose-sam/resolve/main/"
 MIRROR_HINT = (
     "If huggingface.co is blocked or the connection never starts, set "
@@ -130,7 +134,7 @@ MODEL_SPECS: tuple[ModelSpec, ...] = (
 
 MODEL_CATALOG: dict[str, ModelSpec] = {spec.name: spec for spec in MODEL_SPECS}
 DEFAULT_MODEL = "cpsam_v2"
-DINOV3_HINT = "pip install git+https://github.com/facebookresearch/dinov3"
+DINOV3_HINT = "python -m organelle_trace.dinov3_setup"
 
 
 @dataclass(frozen=True)
@@ -302,6 +306,7 @@ def model_urls(name: str) -> list[str]:
     if endpoint:
         urls.append(_endpoint_model_url(endpoint, name))
     urls.append(_join_model_url(UPSTREAM_BASE_URL, name))
+    urls.append(_join_model_url(SUFY_BASE_URL, name))
     urls.append(_join_model_url(MIRROR_BASE_URL, name))
     deduped: list[str] = []
     for url in urls:

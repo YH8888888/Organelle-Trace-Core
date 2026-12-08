@@ -23,6 +23,7 @@ from scipy import ndimage as ndi
 
 from .config import DEFAULT_CONFIG, load_config
 from .io import read_tiff_input, resolve_tiff_sources
+from .mirrors import index_host, pypi_indexes
 from .model_manager import (
     DEFAULT_MODEL,
     MODEL_CATALOG,
@@ -184,15 +185,20 @@ def console_python() -> str:
     return str(executable)
 
 
-def cellpose_install_command(executable: str | None = None) -> list[str]:
-    return [executable or console_python(), "-m", "pip", "install", "cellpose>=4.0"]
+def cellpose_install_command(
+    executable: str | None = None, index_url: str | None = None
+) -> list[str]:
+    command = [executable or console_python(), "-m", "pip", "install", "cellpose>=4.0"]
+    if index_url:
+        command.extend(["--index-url", index_url, "--trusted-host", index_host(index_url)])
+    return command
 
 
 def install_cellpose_blocking() -> tuple[bool, str]:
     """Install Cellpose. Returns ``(ok, message)`` and does not raise.
 
-    Call this off the UI thread. Every failure mode, including "the process
-    could not be created", comes back as text so the window can show it.
+    Indexes are tried in order (``ORGANELLE_TRACE_PYPI_INDEXES``, or PyPI,
+    Tsinghua TUNA, Aliyun, then USTC). The message names the index that worked.
     """
 
     kwargs: dict[str, Any] = {
@@ -207,15 +213,22 @@ def install_cellpose_blocking() -> tuple[bool, str]:
     if os.name == "nt":
         # pythonw has no console; a child that inherits that console fails to start.
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        completed = subprocess.run(cellpose_install_command(), **kwargs)
-    except Exception as exc:
-        return False, f"Cellpose installation could not be started: {exc}"
-    output = f"{completed.stdout or ''}\n{completed.stderr or ''}".strip()
-    if completed.returncode != 0:
-        detail = output or f"pip exited with status {completed.returncode} and no output."
-        return False, detail
-    return True, output or "Cellpose is already installed."
+    notes: list[str] = []
+    for index_url in pypi_indexes():
+        try:
+            completed = subprocess.run(cellpose_install_command(index_url=index_url), **kwargs)
+        except Exception as exc:
+            notes.append(f"{index_url}: could not be started: {exc}")
+            continue
+        output = f"{completed.stdout or ''}\n{completed.stderr or ''}".strip()
+        if completed.returncode == 0:
+            body = output or "Cellpose is already installed."
+            return True, f"Installed Cellpose using {index_url}\n{body}"
+        notes.append(
+            f"{index_url}: "
+            + (output or f"pip exited with status {completed.returncode} and no output.")
+        )
+    return False, "Cellpose installation failed on every index.\n" + "\n".join(notes)
 
 
 def suggest_signal_channel(path: str | Path, axes: str) -> int:

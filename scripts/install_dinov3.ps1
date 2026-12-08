@@ -147,76 +147,30 @@ $env:TEMP = $TempDir
 $env:PIP_NO_CACHE_DIR = "1"
 Write-Step "Work directory: $TempDir"
 
-# ---------------------------------------------------------------- 2. clone
-$source = Join-Path $TempDir "dinov3-src"
-$packageDir = Join-Path $source "dinov3"
-if (Test-Path -LiteralPath $packageDir) {
-    Write-Step "Reusing existing clone."
-}
-else {
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        Write-Host "git is not on PATH. Install git, or run:" -ForegroundColor Red
-        Write-Host "    `"$pythonPath`" -m pip install --no-deps git+$SourceUrl" -ForegroundColor Yellow
-        exit 1
+# The Python installer tries GitHub, then ghfast.top, then gh-proxy.com, and
+# rejects a zip whose dinov3/hub/backbones.py does not match the GitHub file.
+# It does not download Meta's gated backbone weights.
+if ($SourceUrl) {
+    $existing = $env:ORGANELLE_TRACE_DINOV3_URLS
+    if ($existing) {
+        $env:ORGANELLE_TRACE_DINOV3_URLS = "$SourceUrl,$existing"
     }
-    if (Test-Path -LiteralPath $source) {
-        Remove-Item -LiteralPath $source -Recurse -Force
-    }
-    Write-Step "Cloning $SourceUrl"
-    & git clone --depth 1 $SourceUrl $source
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packageDir)) {
-        Write-Host "Clone failed or the repository has no 'dinov3' package directory." -ForegroundColor Red
-        Write-Host "Check network/proxy, or install from a local copy:" -ForegroundColor Yellow
-        Write-Host "    `"$pythonPath`" -m pip install --no-deps <path-to-dinov3>" -ForegroundColor Yellow
-        exit 1
+    else {
+        $env:ORGANELLE_TRACE_DINOV3_URLS = $SourceUrl
     }
 }
-
-# ---------------------------------------------------------------- 3. install
-$method = "pip install --no-deps"
-Write-Step "Installing with pip --no-deps (the declared deps can pull a second torch)"
-& $pythonPath -m pip install --no-deps --no-cache-dir --disable-pip-version-check $source
-$pipCode = $LASTEXITCODE
-
-if ($pipCode -ne 0) {
-    Write-Step "pip could not finish; falling back to copying the package"
-    # site.getsitepackages() lists the venv root first on Windows; purelib is
-    # the only path that always ends in site-packages.
-    $sitePackages = (& $pythonPath -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $sitePackages) {
-        Write-Host "Could not locate site-packages for that interpreter." -ForegroundColor Red
-        exit 1
-    }
-    $destination = Join-Path $sitePackages.Trim() "dinov3"
-    if (Test-Path -LiteralPath $destination) {
-        Remove-Item -LiteralPath $destination -Recurse -Force
-    }
-    Copy-Item -LiteralPath $packageDir -Destination $destination -Recurse -Force
-    $method = "copied into site-packages"
-    Write-Note "Copied to $destination"
-    Write-Note "pip does not know about this copy; a rebuilt venv needs this script again."
+$installArgs = @("-m", "organelle_trace.dinov3_setup")
+if ($Force) { $installArgs += "--force" }
+Write-Step "Installing dinov3 (verified zip; no gated Meta weights)"
+& $pythonPath @installArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "dinov3 installation failed. See the messages above." -ForegroundColor Red
+    exit $LASTEXITCODE
 }
-
-# ---------------------------------------------------------------- 4. verify
-if (-not (Test-Dinov3 -Interpreter $pythonPath)) {
-    Write-Host "dinov3 still does not import. Inspect the messages above." -ForegroundColor Red
-    exit 1
-}
-Write-Step "Verified: from dinov3.hub.backbones import dinov3_vitl16, dinov3_vitb16"
-Write-Note "installed via $method"
-
-# ---------------------------------------------------------------- 5. report
 Write-Step "Model status"
-& $pythonPath -m organelle_trace.cli models list 2>$null
+& $pythonPath -m organelle_trace.cli models list
 if ($LASTEXITCODE -ne 0) {
     Write-Note "organelle-trace is not installed in this interpreter; skipped the status listing."
 }
-
-# ---------------------------------------------------------------- 6. cleanup
-if (-not $KeepSource) {
-    Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Note "Removed the clone (keep it with -KeepSource)."
-}
-
-Write-Step "Done. cpdino and cpdino-vitb are usable in this interpreter."
+Write-Step "Done. cpdino and cpdino-vitb can load once the cpdino checkpoint is present."
 exit 0
