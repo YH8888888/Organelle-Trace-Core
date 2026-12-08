@@ -91,11 +91,12 @@ def _models_list(model_dir: Path | None) -> int:
     print("-" * len(header))
     blocked: list[str] = []
     for status in list_models(directory):
-        state = (
-            f"cached ({format_bytes(status.size_bytes)})"
-            if status.cached
-            else "not downloaded"
-        )
+        if status.cached:
+            state = f"cached ({format_bytes(status.size_bytes)})"
+        elif status.incomplete:
+            state = f"incomplete ({format_bytes(status.size_bytes)})"
+        else:
+            state = "not downloaded"
         blocker = backend_dependency_error(status.spec)
         if blocker is not None:
             # A cached weight file is not the same thing as a usable model.

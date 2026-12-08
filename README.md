@@ -278,11 +278,14 @@ segmentation:
     allow_unknown_model: false # 允许透传上游新名字 / pass through a new upstream name
 ```
 
-缓存位置依次取 `ORGANELLE_TRACE_MODEL_DIR`、`CELLPOSE_LOCAL_MODELS_PATH`、`~/.cellpose/models`，因此已由 Cellpose 图形界面下载过的权重会被直接复用。下载先写入 `<名称>.part`，校验通过后再原子替换，中断不会留下看似完整的半截文件；支持 `Range` 续传。每次运行的 `provenance.json` 会记录 `segmentation.model`（名称、路径、字节数、SHA-256、是否本次下载），配合 `expected_sha256` 可固定上游模型版本。
+缓存位置依次取 `ORGANELLE_TRACE_MODEL_DIR`、`CELLPOSE_LOCAL_MODELS_PATH`、`~/.cellpose/models`，因此已由 Cellpose 图形界面下载过的权重会被直接复用。下载地址默认是 Hugging Face；若该主机无法连接，会改用环境变量 `HF_ENDPOINT`（例如 `https://hf-mirror.com`）以及 `hf-mirror.com`。空文件或网页错误页不会再被当成“已经下载完成”。下载先写入 `<名称>.part`，校验通过后再原子替换，中断不会留下看似完整的半截文件；支持 `Range` 续传。每次运行的 `provenance.json` 会记录 `segmentation.model`（名称、路径、字节数、SHA-256、是否本次下载），配合 `expected_sha256` 可固定上游模型版本。
 
 The cache is resolved from `ORGANELLE_TRACE_MODEL_DIR`, then
 `CELLPOSE_LOCAL_MODELS_PATH`, then `~/.cellpose/models`, so weights already
-fetched by the Cellpose GUI are reused. Downloads go to `<name>.part` and are
+fetched by the Cellpose GUI are reused. Weights are fetched from Hugging Face.
+If that host cannot be reached, the downloader tries `HF_ENDPOINT` (for example
+`https://hf-mirror.com`) and then `hf-mirror.com`. An empty file or an HTML
+error page is not treated as a finished download. Downloads go to `<name>.part` and are
 atomically moved into place after verification, so an interrupted run never
 leaves a truncated file that looks cached; `Range` resume is supported. Each run
 records `segmentation.model` in `provenance.json` (name, path, bytes, SHA-256,

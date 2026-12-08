@@ -50,6 +50,8 @@ cells blink out for a frame or two.
 | `NameError: name 'dinov3_vitl16' is not defined` | Same missing package, but reported by Cellpose instead of Core: `cellpose/vit.py` swallows the import error | Same fix; prefer `organelle-trace models list`, which now marks such models `unusable` |
 | `models list` says `cached` but the run fails | A weight file can be present while its backbone package is missing | Treat `cached, unusable` as not installed |
 | First run appears to hang | ~1.2 GB weight download | `organelle-trace models list` to see cache state; `models download NAME` to watch progress |
+| Download never starts, or a tiny file is "cached" | `huggingface.co` is blocked, or a previous attempt saved an error page | `export HF_ENDPOINT=https://hf-mirror.com` then `organelle-trace models download cpsam_v2 --force`. Delete an empty or HTML file in the cache if `models list` says `incomplete` |
+| **Install Cellpose** spins and the weight download never follows | pip could not be started (Windows `pythonw`, or a console encoding error) and the error was discarded | Update to this version and click the button again; the dialog now shows the pip error. Or run `.venv\Scripts\python.exe -m pip install "cellpose>=4.0"` |
 | `--no-model-download` fails immediately | Weight missing and downloads disabled | Download once, or point `--model-dir` at an existing cache |
 | Model name rejected at validation | Not in the catalog (`cpsam_v2`, `cpsam`, `cpdino`, `cpdino-vitb`) | Use a catalog name, a local `.pth`, or set `allow_unknown_model: true` deliberately |
 | Everything is slow, `torch.cuda.is_available()` is `False` | CPU-only PyTorch build | Expect minutes per frame; install a CUDA build of torch for GPU inference |

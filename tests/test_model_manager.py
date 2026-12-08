@@ -22,6 +22,7 @@ from organelle_trace.model_manager import (
     MODEL_SPECS,
     DownloadProgress,
     TextProgress,
+    cache_is_usable,
     cached_model_path,
     catalog_names,
     default_model_directory,
@@ -33,6 +34,7 @@ from organelle_trace.model_manager import (
     looks_like_path,
     model_directory,
     model_spec,
+    model_urls,
     require_backend_dependency,
     sha256_file,
 )
@@ -323,6 +325,88 @@ def test_cached_model_path_only_returns_existing(tmp_path) -> None:
     assert cached_model_path("cpsam_v2", tmp_path) is None
     (tmp_path / "cpsam_v2").write_bytes(b"x")
     assert cached_model_path("cpsam_v2", tmp_path) == tmp_path / "cpsam_v2"
+
+
+def test_model_urls_honor_hf_endpoint_and_keep_explicit_url_exclusive(monkeypatch) -> None:
+    monkeypatch.delenv("ORGANELLE_TRACE_MODEL_URL", raising=False)
+    monkeypatch.setenv("HF_ENDPOINT", "https://hf-mirror.com")
+    urls = model_urls("cpsam_v2")
+    assert urls[0] == "https://hf-mirror.com/mouseland/cellpose-sam/resolve/main/cpsam_v2"
+    assert urls[1] == "https://huggingface.co/mouseland/cellpose-sam/resolve/main/cpsam_v2"
+    assert urls.count(urls[0]) == 1
+
+    monkeypatch.setenv("ORGANELLE_TRACE_MODEL_URL", "http://127.0.0.1:9/{name}")
+    assert model_urls("cpsam_v2") == ["http://127.0.0.1:9/cpsam_v2"]
+
+
+def test_download_falls_back_when_the_first_host_never_connects(weight_server, monkeypatch) -> None:
+    server, _handler = weight_server
+    live = f"http://127.0.0.1:{server.server_port}/{{name}}"
+    monkeypatch.setattr(
+        "organelle_trace.model_manager.model_urls",
+        lambda name: ["http://127.0.0.1:9/" + name, live.format(name=name)],
+    )
+    path = download_model("cpsam_v2", retries=0, timeout=1.0)
+    assert path.read_bytes() == PAYLOAD
+
+
+def test_download_rejects_error_page_and_does_not_cache_it(tmp_path, monkeypatch) -> None:
+    class _Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = b"<html><body>blocked</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Page)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("ORGANELLE_TRACE_MODEL_URL", f"http://127.0.0.1:{server.server_port}/")
+    monkeypatch.setenv("ORGANELLE_TRACE_MODEL_DIR", str(tmp_path / "models"))
+    try:
+        with pytest.raises(ModelDownloadError) as caught:
+            download_model("cpsam_v2", retries=0, timeout=5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    message = str(caught.value)
+    assert "web page" in message
+    assert "HF_ENDPOINT" in message
+    assert not (tmp_path / "models" / "cpsam_v2").exists()
+    assert not (tmp_path / "models" / "cpsam_v2.part").exists()
+
+
+def test_empty_or_html_cache_is_not_treated_as_downloaded(weight_server, tmp_path) -> None:
+    models = tmp_path / "models"
+    models.mkdir()
+    stub = models / "cpsam_v2"
+    stub.write_text("<html>blocked</html>", encoding="utf-8")
+    assert cache_is_usable(stub) is False
+    resolution = ensure_model("cpsam_v2", directory=models, auto_download=True)
+    assert resolution.downloaded is True
+    assert resolution.path.read_bytes() == PAYLOAD
+
+    empty = models / "cpsam"
+    empty.write_bytes(b"")
+    statuses = {status.spec.name: status for status in list_models(models)}
+    assert statuses["cpsam"].cached is False
+    assert statuses["cpsam"].incomplete is True
+
+
+def test_unusable_cache_without_permission_explains_why(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("ORGANELLE_TRACE_MODEL_DIR", str(tmp_path / "models"))
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "cpsam_v2").write_bytes(b"")
+    with pytest.raises(ModelNotFoundError) as caught:
+        ensure_model("cpsam_v2", auto_download=False)
+    assert "empty or is a web page" in str(caught.value)
+    assert "--force" in str(caught.value)
 
 
 def test_pipeline_provenance_shape(tmp_path, monkeypatch) -> None:

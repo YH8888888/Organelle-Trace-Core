@@ -3,6 +3,7 @@ from __future__ import annotations
 import binascii
 import copy
 import json
+import os
 import queue
 import struct
 import subprocess
@@ -27,6 +28,7 @@ from .model_manager import (
     MODEL_CATALOG,
     DownloadProgress,
     backend_dependency_error,
+    cache_is_usable,
     cached_model_path,
     display_choices,
     ensure_model,
@@ -159,6 +161,57 @@ def inspect_tiff_layout(path: str | Path) -> tuple[tuple[int, ...], str, str | N
         shape = tuple(int(size) for size in series.shape)
         detected_axes = str(series.axes)
     return shape, detected_axes, suggest_axes(shape, detected_axes)
+
+
+def console_python() -> str:
+    """Interpreter that can run pip.
+
+    The Windows launcher starts the GUI with ``pythonw.exe``, which has no
+    console. ``pythonw -m pip`` then fails before pip starts (invalid standard
+    handles, or a decode error on a Chinese locale) and the failure is invisible.
+    Prefer the sibling ``python.exe`` when it exists.
+    """
+
+    executable = Path(sys.executable)
+    if executable.name.lower() in {"pythonw.exe", "pythonw"}:
+        sibling = executable.with_name("python.exe")
+        if sibling.is_file():
+            return str(sibling)
+    return str(executable)
+
+
+def cellpose_install_command(executable: str | None = None) -> list[str]:
+    return [executable or console_python(), "-m", "pip", "install", "cellpose>=4.0"]
+
+
+def install_cellpose_blocking() -> tuple[bool, str]:
+    """Install Cellpose. Returns ``(ok, message)`` and does not raise.
+
+    Call this off the UI thread. Every failure mode, including "the process
+    could not be created", comes back as text so the window can show it.
+    """
+
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "check": False,
+    }
+    if os.name == "nt":
+        # pythonw has no console; a child that inherits that console fails to start.
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        completed = subprocess.run(cellpose_install_command(), **kwargs)
+    except Exception as exc:
+        return False, f"Cellpose installation could not be started: {exc}"
+    output = f"{completed.stdout or ''}\n{completed.stderr or ''}".strip()
+    if completed.returncode != 0:
+        detail = output or f"pip exited with status {completed.returncode} and no output."
+        return False, detail
+    return True, output or "Cellpose is already installed."
 
 
 def suggest_signal_channel(path: str | Path, axes: str) -> int:
@@ -664,13 +717,18 @@ class OrganelleTraceApp(ttk.Frame):
         name = name_for_display(str(self.vars["cellpose_model"].get()))
         directory = str(self.vars["cellpose_model_directory"].get() or "").strip() or None
         path = cached_model_path(name, directory)
-        if path is not None:
+        if path is not None and cache_is_usable(path):
             try:
                 size = path.stat().st_size
             except OSError:
                 size = None
             self.model_status.configure(text=f"cached: {format_bytes(size)}")
             self.download_button.configure(text="Re-download")
+        elif path is not None:
+            self.model_status.configure(
+                text="cached file is empty or not weights; download again"
+            )
+            self.download_button.configure(text="Download model")
         else:
             self.model_status.configure(
                 text=f"not cached in {model_directory(directory)}"
@@ -688,9 +746,14 @@ class OrganelleTraceApp(ttk.Frame):
             self._write_log(f"ERROR: {blocker}\n")
             messagebox.showerror("Missing dependency", blocker)
             return
+        existing = cached_model_path(name, directory)
+        # The button is an explicit request. A file that is already present used
+        # to make this a no-op (including a stub left by a blocked download), so
+        # "Re-download" never contacted the network.
+        replace_existing = existing is not None and cache_is_usable(existing)
         self.download_button.configure(state="disabled")
         self._reset_progress()
-        self.vars["status"].set(f"Downloading {name} weights...")
+        self.vars["status"].set(f"Contacting the model host for {name}...")
         channel: queue.Queue[tuple[str, object]] = queue.Queue()
 
         def worker() -> None:
@@ -700,7 +763,7 @@ class OrganelleTraceApp(ttk.Frame):
                     directory=directory,
                     auto_download=True,
                     progress=lambda sample: channel.put(("progress", sample)),
-                    force_download=False,
+                    force_download=replace_existing,
                 )
                 channel.put(("done", resolution))
             except Exception as exc:
@@ -739,27 +802,40 @@ class OrganelleTraceApp(ttk.Frame):
         self._reset_progress()
         self.model_progress.configure(mode="indeterminate")
         self.model_progress.start(15)
+        channel: queue.Queue[tuple[str, object]] = queue.Queue()
 
         def worker() -> None:
-            process = subprocess.run(
-                [sys.executable, "-m", "pip", "install", "cellpose>=4.0"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            message = process.stdout + "\n" + process.stderr
-            self.after(0, lambda: self._write_log(message))
-            self.after(0, lambda: self._after_pip(process.returncode == 0))
+            # Never touch Tk from this thread. A failure to spawn pip used to die
+            # here with no dialog, so the weight download was never started.
+            channel.put(("done", install_cellpose_blocking()))
 
+        def done(payload: object) -> None:
+            ok, message = payload  # type: ignore[misc]
+            self._after_pip(bool(ok), str(message))
+
+        def failed(exc: Exception) -> None:
+            self._reset_progress()
+            self.vars["status"].set("Cellpose installation failed to start.")
+            self._write_log(f"ERROR: {exc}\n")
+            messagebox.showerror(
+                "Cellpose installation failed",
+                f"The installer could not be started:\n{exc}",
+            )
+
+        self._pump(channel, done, failed)
         threading.Thread(target=worker, daemon=True).start()
 
-    def _after_pip(self, ok: bool) -> None:
+    def _after_pip(self, ok: bool, output: str = "") -> None:
         self._reset_progress()
+        if output.strip():
+            self._write_log(output)
         if not ok:
             self.vars["status"].set("Cellpose installation failed.")
+            detail = output.strip() or "pip failed without any output."
+            messagebox.showerror("Cellpose installation failed", detail[-4000:])
             return
         self.vars["segmentation_backend"].set("cellpose")
-        self.vars["status"].set("Cellpose installed.")
+        self.vars["status"].set("Cellpose installed. Starting the model download...")
         self._write_log(
             "Cellpose installed. Downloading the selected model next; "
             "Cellpose itself would fetch it on first analysis with no progress bar.\n"

@@ -37,7 +37,20 @@ from .exceptions import (
 MODEL_DIR_ENV = "ORGANELLE_TRACE_MODEL_DIR"
 CELLPOSE_MODEL_DIR_ENV = "CELLPOSE_LOCAL_MODELS_PATH"
 MODEL_URL_ENV = "ORGANELLE_TRACE_MODEL_URL"
+HF_ENDPOINT_ENV = "HF_ENDPOINT"
 UPSTREAM_BASE_URL = "https://huggingface.co/mouseland/cellpose-sam/resolve/main/"
+# huggingface.co is often unreachable from mainland China. hf-mirror.com is the
+# mirror those networks already use for Hugging Face; it is only a fallback.
+MIRROR_BASE_URL = "https://hf-mirror.com/mouseland/cellpose-sam/resolve/main/"
+MIRROR_HINT = (
+    "If huggingface.co is blocked or the connection never starts, set "
+    "HF_ENDPOINT=https://hf-mirror.com (or ORGANELLE_TRACE_MODEL_URL to a base "
+    "URL) and retry. You can also download the file in a browser and set "
+    "segmentation.cellpose.model to that local path."
+)
+# A real catalog weight is hundreds of megabytes. Anything smaller that we just
+# fetched is an error page or a truncated redirect body, not a checkpoint.
+MIN_DOWNLOAD_BYTES = 1024
 
 CHUNK_SIZE = 1024 * 1024
 DEFAULT_TIMEOUT_S = 30.0
@@ -165,6 +178,8 @@ class ModelStatus:
     path: Path
     cached: bool
     size_bytes: int | None = None
+    # A file is present but empty or is an HTML error page, so it cannot be loaded.
+    incomplete: bool = False
 
 
 def format_bytes(value: float | int | None) -> str:
@@ -231,11 +246,97 @@ def model_directory(configured: str | Path | None = None) -> Path:
     return Path(str(configured)).expanduser()
 
 
-def upstream_url(name: str) -> str:
-    base = os.environ.get(MODEL_URL_ENV) or UPSTREAM_BASE_URL
+def _join_model_url(base: str, name: str) -> str:
+    quoted = urllib.parse.quote(name)
     if "{name}" in base:
-        return base.format(name=urllib.parse.quote(name))
-    return base.rstrip("/") + "/" + urllib.parse.quote(name)
+        return base.format(name=quoted)
+    return base.rstrip("/") + "/" + quoted
+
+
+def _endpoint_model_url(endpoint: str, name: str) -> str:
+    """Turn ``HF_ENDPOINT`` (a site root, or a full base) into one weight URL."""
+
+    text = endpoint.strip().rstrip("/")
+    if "{name}" in text or text.endswith("/resolve/main"):
+        return _join_model_url(text, name)
+    return f"{text}/mouseland/cellpose-sam/resolve/main/{urllib.parse.quote(name)}"
+
+
+def model_urls(name: str) -> list[str]:
+    """URLs to try, in order.
+
+    ``ORGANELLE_TRACE_MODEL_URL`` is exclusive: tests and explicit mirrors must
+    not silently fall through to the public internet. Otherwise try
+    ``HF_ENDPOINT`` (the standard Hugging Face mirror variable), then the
+    official host, then hf-mirror.com.
+    """
+
+    explicit = os.environ.get(MODEL_URL_ENV)
+    if explicit:
+        return [_join_model_url(explicit, name)]
+    urls: list[str] = []
+    endpoint = (os.environ.get(HF_ENDPOINT_ENV) or "").strip()
+    if endpoint:
+        urls.append(_endpoint_model_url(endpoint, name))
+    urls.append(_join_model_url(UPSTREAM_BASE_URL, name))
+    urls.append(_join_model_url(MIRROR_BASE_URL, name))
+    deduped: list[str] = []
+    for url in urls:
+        if url not in deduped:
+            deduped.append(url)
+    return deduped
+
+
+def upstream_url(name: str) -> str:
+    """First URL that a download will try."""
+
+    return model_urls(name)[0]
+
+
+def _read_head(path: Path, count: int = 64) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(count)
+    except OSError:
+        return b""
+
+
+def _is_html_bytes(head: bytes) -> bool:
+    stripped = head.lstrip().lower()
+    return stripped.startswith((b"<!doctype", b"<html", b"<?xml"))
+
+
+def cache_is_usable(path: Path) -> bool:
+    """False for a missing, empty, or HTML file sitting where weights should be.
+
+    A failed or blocked download used to leave a tiny file that every later
+    attempt treated as a finished cache, so the real download never started.
+    """
+
+    try:
+        if not path.is_file() or path.stat().st_size <= 0:
+            return False
+    except OSError:
+        return False
+    return not _is_html_bytes(_read_head(path))
+
+
+def _reject_bad_download(path: Path, name: str, url: str) -> None:
+    """Delete a payload that cannot be a Cellpose checkpoint."""
+
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise ModelDownloadError(f"Downloaded file for {name} disappeared: {exc}") from exc
+    head = _read_head(path)
+    if _is_html_bytes(head) or size < MIN_DOWNLOAD_BYTES:
+        path.unlink(missing_ok=True)
+        kind = "a web page" if _is_html_bytes(head) else f"only {format_bytes(size)}"
+        raise ModelDownloadError(
+            f"Download of {name!r} from {url} returned {kind}, not model weights. "
+            "The host is probably blocked or returned an error page. "
+            + MIRROR_HINT
+        )
 
 
 def model_spec(name: str) -> ModelSpec | None:
@@ -341,13 +442,15 @@ def list_models(directory: str | Path | None = None) -> list[ModelStatus]:
     statuses = []
     for spec in MODEL_SPECS:
         path = target / spec.name
-        cached = path.is_file()
+        present = path.is_file()
+        usable = cache_is_usable(path) if present else False
         statuses.append(
             ModelStatus(
                 spec=spec,
                 path=path,
-                cached=cached,
-                size_bytes=path.stat().st_size if cached else None,
+                cached=usable,
+                size_bytes=path.stat().st_size if present else None,
+                incomplete=present and not usable,
             )
         )
     return statuses
@@ -362,15 +465,18 @@ def _open(url: str, timeout: float, offset: int = 0) -> tuple[object, int | None
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise ModelNotFoundError(
-                f"Upstream has no weight file named {url.rsplit('/', 1)[-1]!r}. "
+                f"Upstream has no weight file named {url.rsplit('/', 1)[-1]!r} at {url}. "
                 f"Known models: {', '.join(catalog_names())}. "
                 "Set segmentation.cellpose.model to a local .pth path for anything else."
             ) from exc
-        raise ModelDownloadError(f"HTTP {exc.code} for {url}: {exc.reason}") from exc
+        raise ModelDownloadError(f"HTTP {exc.code} for {url}: {exc.reason}. {MIRROR_HINT}") from exc
     except urllib.error.URLError as exc:
         raise ModelDownloadError(
-            f"Could not reach {url}: {exc.reason}. "
-            "Check the network, or point segmentation.cellpose.model at a local file."
+            f"Could not reach {url}: {exc.reason}. {MIRROR_HINT}"
+        ) from exc
+    except (TimeoutError, OSError) as exc:
+        raise ModelDownloadError(
+            f"Could not start the download from {url}: {exc}. {MIRROR_HINT}"
         ) from exc
     length_header = response.headers.get("Content-Length")
     total = int(length_header) if length_header and length_header.isdigit() else None
@@ -384,6 +490,18 @@ def _open(url: str, timeout: float, offset: int = 0) -> tuple[object, int | None
 
 def _stream(url: str, part: Path, name: str, progress: ProgressCallback | None, timeout: float) -> None:
     resumed_from = part.stat().st_size if part.exists() else 0
+    if progress is not None:
+        # Emit before the socket opens. A blocked host otherwise looks like the
+        # download was never started: the bar stays at zero with no message.
+        progress(
+            DownloadProgress(
+                model=name,
+                downloaded=resumed_from,
+                total=None,
+                rate_bytes_per_s=0.0,
+                resumed_from=resumed_from,
+            )
+        )
     response, total, offset = _open(url, timeout, offset=resumed_from if resumed_from else 0)
     if offset == 0 and resumed_from:
         part.unlink(missing_ok=True)
@@ -469,7 +587,9 @@ def download_model(
 
     target_dir = model_directory(directory)
     destination = target_dir / str(name)
-    if destination.is_file() and not force:
+    # An empty file or a saved error page must not count as "already downloaded",
+    # or every later attempt returns immediately and the real transfer never starts.
+    if destination.is_file() and not force and cache_is_usable(destination):
         return destination
 
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -477,34 +597,56 @@ def download_model(
     if force:
         # A stale partial file may belong to a different upstream revision;
         # resuming onto it would produce a corrupt file when no pin is set.
+        # A bad final file is replaced only after the new download verifies.
         part.unlink(missing_ok=True)
-    url = upstream_url(str(name))
-    last_error: Exception | None = None
-    for attempt in range(int(retries) + 1):
-        try:
-            _stream(url, part, str(name), progress, timeout)
-            _verify(part, expected_sha256)
-            os.replace(part, destination)
-            if progress is not None:
-                size = destination.stat().st_size
-                progress(
-                    DownloadProgress(
-                        model=str(name), downloaded=size, total=size, rate_bytes_per_s=0.0
+
+    urls = model_urls(str(name))
+    errors: list[str] = []
+    for index, url in enumerate(urls):
+        if index:
+            # Bytes from a failed host must not be resumed onto the next one.
+            part.unlink(missing_ok=True)
+        for attempt in range(int(retries) + 1):
+            try:
+                _stream(url, part, str(name), progress, timeout)
+                _reject_bad_download(part, str(name), url)
+                _verify(part, expected_sha256)
+                os.replace(part, destination)
+                if progress is not None:
+                    size = destination.stat().st_size
+                    progress(
+                        DownloadProgress(
+                            model=str(name), downloaded=size, total=size, rate_bytes_per_s=0.0
+                        )
                     )
-                )
-            return destination
-        except ModelNotFoundError:
-            part.unlink(missing_ok=True)
-            raise
-        except ModelIntegrityError:
-            part.unlink(missing_ok=True)
-            raise
-        except ModelDownloadError as exc:
-            last_error = exc
-            if attempt == int(retries):
+                return destination
+            except ModelNotFoundError as exc:
+                part.unlink(missing_ok=True)
+                if index == len(urls) - 1:
+                    raise
+                errors.append(str(exc))
                 break
-            time.sleep(min(2**attempt, 5))
-    raise last_error if last_error else ModelDownloadError(f"Could not download {name!r}")
+            except ModelIntegrityError:
+                part.unlink(missing_ok=True)
+                raise
+            except ModelDownloadError as exc:
+                errors.append(str(exc))
+                text = str(exc)
+                # A host that never connects, or that returns an error page, will
+                # not start working on the next retry. Move on so a mirror is
+                # tried before the user has waited through every timeout.
+                give_up_host = (
+                    "Could not reach " in text
+                    or "Could not start the download" in text
+                    or "not model weights" in text
+                )
+                if (give_up_host and index < len(urls) - 1) or attempt == int(retries):
+                    break
+                time.sleep(min(2**attempt, 5))
+    detail = "\n".join(f"- {item}" for item in errors) if errors else "no host responded"
+    raise ModelDownloadError(
+        f"Could not download {name!r}. The transfer never finished.\n{detail}\n{MIRROR_HINT}"
+    )
 
 
 def ensure_model(
@@ -550,7 +692,7 @@ def ensure_model(
     spec = model_spec(text)
     target_dir = model_directory(directory)
     destination = target_dir / text
-    if destination.is_file() and not force_download:
+    if destination.is_file() and not force_download and cache_is_usable(destination):
         digest = file_sha256(destination, cache_directory=target_dir)
         _check_pin(destination, digest, expected_sha256)
         return ModelResolution(
@@ -562,7 +704,14 @@ def ensure_model(
             downloaded=False,
         )
 
-    if not auto_download:
+    if destination.is_file() and not cache_is_usable(destination) and not auto_download and not force_download:
+        raise ModelNotFoundError(
+            f"Cached file {destination} is empty or is a web page, not Cellpose weights, "
+            "and automatic downloads are disabled. Delete it, or run "
+            f"`organelle-trace models download {text} --force`."
+        )
+
+    if not auto_download and not force_download:
         raise ModelNotFoundError(
             f"Model {text!r} is not cached in {target_dir} and automatic downloads are "
             f"disabled. Run `organelle-trace models download {text}` or set "

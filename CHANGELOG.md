@@ -4,6 +4,13 @@ All notable changes to Organelle Trace Core are documented here.
 
 ## Unreleased
 
+- fix: Cellpose downloads that never started. A blocked Hugging Face response
+  (or an empty/HTML stub left behind) was treated as a finished cache, and the
+  GUI **Re-download** button then returned that stub without contacting the
+  network. Downloads now reject error pages, fall back from `huggingface.co` to
+  `HF_ENDPOINT` and `hf-mirror.com`, and the button actually starts a transfer.
+  **Install Cellpose** reports a failure to launch pip (Windows `pythonw`, or a
+  non-UTF-8 console) instead of spinning forever and never fetching weights;
 - `scripts/install_dinov3.ps1`: one-command installer for the `cpdino`
   backbone dependency; picks the repository interpreter, redirects pip's temp
   and cache into a writable directory, falls back to copying the pure-Python
