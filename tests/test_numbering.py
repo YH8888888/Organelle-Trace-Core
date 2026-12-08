@@ -192,9 +192,12 @@ def test_pipeline_numbers_cells_and_writes_inventory(tmp_path: Path) -> None:
 
     overlay = tifffile.imread(output / "overlay.ome.tif")
     assert overlay.shape == (6, 64, 80, 3)
-    # White cell numbers must survive into the written movie.
-    white = np.all(overlay[0] > 245, axis=-1)
-    assert white.sum() > 10
+    # The selected cell (number 2, lower right) is numbered. Cell 1 is not,
+    # unless every cell was requested.
+    frame0 = overlay[0]
+    yellow = (frame0[:, :, 0] > 200) & (frame0[:, :, 1] > 180) & (frame0[:, :, 2] < 90)
+    assert yellow[:, 40:].sum() > 10
+    assert yellow[:, :40].sum() == 0
 
     report = (output / "report.html").read_text(encoding="utf-8")
     assert "Cell numbers" in report

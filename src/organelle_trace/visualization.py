@@ -39,16 +39,24 @@ def rgb_png(array: np.ndarray) -> bytes:
 
 
 def _display_uint8(frames: np.ndarray) -> np.ndarray:
+    """ImageJ Enhance Contrast (saturated = 0.35%) followed by gamma 0.60.
+
+    A 0.1–99.9 stretch leaves a background-subtracted field almost black: the
+    cells are few and bright, so the median pixel stays near 0. ImageJ's 0.35%
+    saturation uses 0.175% of the pixels at each tail, which is the display the
+    Fiji overlay is built from. See ``scripts/fiji_overlay.ijm``.
+    """
+
     finite = frames[np.isfinite(frames)]
     if not finite.size:
         return np.zeros(frames.shape, dtype=np.uint8)
     if finite.size > 1_000_000:
         finite = finite[:: max(1, finite.size // 1_000_000)]
-    low, high = np.percentile(finite, [0.1, 99.95])
+    low, high = np.percentile(finite, [0.175, 99.825])
     if not np.isfinite(high - low) or high <= low:
         low, high = float(np.min(finite)), float(np.max(finite))
     scaled = np.clip((frames - low) / max(float(high - low), 1e-9), 0, 1)
-    return np.uint8(np.power(scaled, 0.65) * 255)
+    return np.uint8(np.power(scaled, 0.6) * 255)
 
 
 def _draw_line(
@@ -81,17 +89,21 @@ def _cell_number_settings(config: dict[str, Any]) -> dict[str, Any]:
 
     raw = config.get("output", {}).get("cell_numbers", {})
     raw = raw if isinstance(raw, dict) else {}
-    color = raw.get("color") or (255, 255, 255)
+    color = raw.get("color") or (255, 230, 0)
     if isinstance(color, (list, tuple)) and len(color) == 3:
         color = tuple(int(max(0, min(255, int(component)))) for component in color)
     else:
-        color = (255, 255, 255)
+        color = (255, 230, 0)
     scale = raw.get("scale")
     return {
         "enabled": bool(raw.get("enabled", True)),
         "color": color,
         "scale": int(scale) if scale else None,
-        "show_all_cell_boundaries": bool(raw.get("show_all_cell_boundaries", True)),
+        # Either flag opts into numbering every cell. The default is the
+        # tracked target only.
+        "label_all": bool(
+            raw.get("label_all", False) or raw.get("show_all_cell_boundaries", False)
+        ),
     }
 
 
@@ -101,10 +113,13 @@ def build_overlay(
     quantified: QuantificationResult,
     config: dict[str, Any],
 ) -> np.ndarray:
-    """Create display-only RGB frames with masks, cell numbers and history.
+    """Create display-only RGB frames for the tracked cell.
 
-    Every tracked cell is numbered with its stable ``track_id`` so a number read
-    on one frame keeps referring to the same cell on any other frame.
+    The number is the stable ``track_id``, so the same cell keeps the same
+    number on every frame. By default only that target is outlined, filled and
+    numbered. ``output.cell_numbers.label_all: true`` (or the older
+    ``show_all_cell_boundaries``) also marks every other cell, which is how you
+    read a number off the image before setting ``tracking.target.cell_number``.
     """
 
     channel = int(config["channels"]["organelle"])
@@ -134,24 +149,23 @@ def build_overlay(
             rgb[organelles] = np.uint8(0.4 * original + 0.6 * magenta)
 
         labels_frame = tracking.tracked_labels[frame]
-        if selected is None:
-            cell_mask = labels_frame > 0
+        # No chosen target (a catalogue run) has to show every cell, or there
+        # is nothing to pick. A chosen target is shown alone unless label_all.
+        show_all = numbering["label_all"] or selected is None
+        if show_all:
+            outline_labels = labels_frame
         else:
-            cell_mask = labels_frame == int(selected)
-
-        if (
-            numbering["enabled"]
-            and numbering["show_all_cell_boundaries"]
-            and selected is not None
-        ):
-            # Grey erosion keeps a 1 px edge between two touching cells, which a
-            # binary erosion of the union would erase.
-            eroded = ndi.grey_erosion(labels_frame, size=3)
-            every_cell = (labels_frame > 0) & (eroded != labels_frame)
-            rgb[every_cell] = (110, 110, 110)
-
-        boundary = cell_mask & ~ndi.binary_erosion(cell_mask)
-        rgb[boundary] = (0, 255, 255)
+            outline_labels = np.where(labels_frame == int(selected), labels_frame, 0)
+        if numbering["enabled"] or selected is not None:
+            # Same outline as scripts/fiji_overlay.ijm: label minus a 1 px
+            # minimum, then Maximum twice to thicken, painted green and
+            # combined with the grayscale base by maximum.
+            eroded = ndi.grey_erosion(outline_labels, size=3)
+            boundary = (outline_labels > 0) & (eroded != outline_labels)
+            boundary = ndi.binary_dilation(boundary, iterations=2)
+            green = np.zeros_like(rgb)
+            green[boundary, 1] = 255
+            np.maximum(rgb, green, out=rgb)
 
         if frame in centers:
             history.append(centers[frame])
@@ -159,14 +173,15 @@ def build_overlay(
             _draw_line(rgb, start, end, (255, 230, 0), width=1)
         if history:
             y, x = history[-1]
-            _draw_line(rgb, (y, x - 5), (y, x + 5), (255, 230, 0), width=1)
-            _draw_line(rgb, (y - 5, x), (y + 5, x), (255, 230, 0), width=1)
+            arm = max(4, min(rgb.shape[0], rgb.shape[1]) // 120)
+            _draw_line(rgb, (y, x - arm), (y, x + arm), (255, 230, 0), width=1)
+            _draw_line(rgb, (y - arm, x), (y + arm, x), (255, 230, 0), width=1)
 
         # Numbers go on last so the trajectory never cuts through a digit.
         if numbering["enabled"]:
             place_cell_numbers(
                 rgb,
-                labels_frame,
+                outline_labels,
                 color=numbering["color"],
                 scale=numbering["scale"],
             )

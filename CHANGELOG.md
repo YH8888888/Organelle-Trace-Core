@@ -4,6 +4,16 @@ All notable changes to Organelle Trace Core are documented here.
 
 ## Unreleased
 
+- overlay: the default follows one cell (green outline, magenta fill, stable
+  yellow number and centroid on every frame). `output.cell_numbers.label_all`
+  numbers every cell when you still need to choose the target. The base image
+  uses ImageJ Enhance Contrast 0.35% and gamma 0.60, and the outline matches
+  `scripts/fiji_overlay.ijm`. A large rolling-ball radius no longer paints
+  concentric rings;
+- a Cellpose weight far smaller than the published file is `incomplete`, not
+  cached, so a stub left by a blocked download cannot make the next run look
+  finished. Public downloads are checked against the published size and
+  SHA-256. Set `ORGANELLE_TRACE_MODEL_URLS` to replace the default host list;
 - fix: Cellpose downloads that never started. A blocked Hugging Face response
   (or an empty/HTML stub left behind) was treated as a finished cache, and the
   GUI **Re-download** button then returned that stub without contacting the

@@ -208,8 +208,10 @@ def test_cached_model_pin_mismatch_raises(tmp_path) -> None:
     models.mkdir()
     (models / "cpsam_v2").write_bytes(PAYLOAD)
     with pytest.raises(ModelIntegrityError):
-        ensure_model("cpsam_v2", directory=models, expected_sha256="1" * 64)
-    resolution = ensure_model("cpsam_v2", directory=models)
+        ensure_model(
+            "cpsam_v2", directory=models, expected_sha256="1" * 64, auto_download=False
+        )
+    resolution = ensure_model("cpsam_v2", directory=models, auto_download=False)
     assert resolution.downloaded is False
     assert resolution.sha256 == PAYLOAD_SHA
 
@@ -233,7 +235,9 @@ def test_list_models_reports_cache_state(tmp_path) -> None:
     models.mkdir()
     (models / "cpdino").write_bytes(PAYLOAD)
     statuses = {status.spec.name: status for status in list_models(models)}
-    assert statuses["cpdino"].cached is True
+    # A few kilobytes is not the published checkpoint, so it must not look ready.
+    assert statuses["cpdino"].cached is False
+    assert statuses["cpdino"].incomplete is True
     assert statuses["cpdino"].size_bytes == len(PAYLOAD)
     assert statuses["cpsam_v2"].cached is False
     assert statuses["cpsam_v2"].size_bytes is None
@@ -278,7 +282,9 @@ def test_resolve_cellpose_model_uses_cached_file(tmp_path, monkeypatch) -> None:
     models.mkdir()
     (models / "cpsam_v2").write_bytes(PAYLOAD)
     monkeypatch.setenv("ORGANELLE_TRACE_MODEL_DIR", str(models))
-    config = _write_config(tmp_path / "cached.yaml", {"model": "cpsam_v2"})
+    config = _write_config(
+        tmp_path / "cached.yaml", {"model": "cpsam_v2", "auto_download": False}
+    )
     resolution = resolve_cellpose_model(load_config(config))
     assert resolution.path == models / "cpsam_v2"
     assert resolution.downloaded is False
@@ -405,7 +411,8 @@ def test_unusable_cache_without_permission_explains_why(tmp_path, monkeypatch) -
     (models / "cpsam_v2").write_bytes(b"")
     with pytest.raises(ModelNotFoundError) as caught:
         ensure_model("cpsam_v2", auto_download=False)
-    assert "empty or is a web page" in str(caught.value)
+    assert "0 bytes" in str(caught.value)
+    assert "stub" in str(caught.value)
     assert "--force" in str(caught.value)
 
 
@@ -414,7 +421,7 @@ def test_pipeline_provenance_shape(tmp_path, monkeypatch) -> None:
     models.mkdir()
     (models / "cpsam_v2").write_bytes(PAYLOAD)
     monkeypatch.setenv("ORGANELLE_TRACE_MODEL_DIR", str(models))
-    resolution = ensure_model("cpsam_v2")
+    resolution = ensure_model("cpsam_v2", auto_download=False)
     provenance = resolution.provenance()
     assert set(provenance) == {
         "requested",

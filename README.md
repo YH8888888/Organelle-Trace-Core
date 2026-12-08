@@ -456,20 +456,17 @@ mean area, and a `selected` column marking the cell that was quantified.
 
 ## 细胞编号 / Cell numbering
 
-编号就是追踪 ID，因此同一个编号在整段影像中始终指向同一个细胞。编号默认开启，
-并在 `overlay.ome.tif`、`overlay_frame0.png` 和 `overlay_last_frame.png` 上绘制。
+编号就是追踪 ID，因此同一个编号在整段影像中始终指向同一个细胞。默认只标出正在追踪的那一个细胞（绿边、品红填充、黄字和质心）。需要先认细胞时，把 `label_all` 设为 `true`，每个细胞都会编号。
 
-Cell numbers are the tracking ids, so one number always refers to the same cell
-throughout the movie. Numbering is on by default and is drawn onto
-`overlay.ome.tif`, `overlay_frame0.png`, and `overlay_last_frame.png`.
+The number is the tracking id, so it stays on the same cell for the whole movie. The default overlay draws only the cell being followed (green outline, magenta fill, yellow number and centroid). Set `label_all: true` when you still need a number on every cell in order to choose the target.
 
 ```yaml
 output:
   cell_numbers:
-    enabled: true              # 关闭则只画选中细胞的青色边界
-    color: [255, 255, 255]     # 数字颜色 RGB
+    enabled: true              # false 则不画编号
+    color: [255, 230, 0]       # 数字颜色 RGB
     scale: null                # null = 按图像尺寸自动选择 1-6
-    show_all_cell_boundaries: true   # 用灰色细边标出其他细胞
+    label_all: false           # true = 给每个细胞编号，便于挑选目标
 
 tracking:
   target:

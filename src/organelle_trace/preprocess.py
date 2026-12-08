@@ -46,13 +46,21 @@ def _register(data: np.ndarray, channel: int, max_shift_px: float) -> tuple[np.n
 
 
 def _rolling_ball_frame(frame: np.ndarray, radius_px: float) -> np.ndarray:
-    """Estimate bright-object background using a Fiji-style rolling-ball approximation."""
+    """Estimate bright-object background with a rolling-ball opening.
 
-    radius = max(1, int(round(radius_px)))
-    # Fiji accelerates large rolling balls on a shrunken image. Keeping the
-    # effective footprint near 12 px makes this practical for TIFF sequences.
-    shrink = max(1, radius // 12)
-    small = frame[::shrink, ::shrink]
+    Large radii used to be evaluated on a grid of about 12 px and then barely
+    blurred. On a smooth illumination field that stair-step becomes concentric
+    rings, and Cellpose treats the rings as structure while faint cells drop
+    out. The working grid now keeps the ball near 40 px, with an anti-alias
+    filter before decimation and a blur on the scale of that grid afterwards.
+    """
+
+    radius = max(1, int(round(float(radius_px))))
+    shrink = max(1, int(np.ceil(radius / 40)))
+    work = np.asarray(frame, dtype=np.float32)
+    if shrink > 1:
+        work = ndi.gaussian_filter(work, sigma=0.5 * shrink, mode="nearest")
+    small = work[::shrink, ::shrink] if shrink > 1 else work
     small_radius = max(1, int(round(radius / shrink)))
     yy, xx = np.ogrid[-small_radius : small_radius + 1, -small_radius : small_radius + 1]
     footprint = xx * xx + yy * yy <= small_radius * small_radius
@@ -66,11 +74,13 @@ def _rolling_ball_frame(frame: np.ndarray, radius_px: float) -> np.ndarray:
         if background.shape != frame.shape:
             background = np.pad(
                 background,
-                ((0, frame.shape[0] - background.shape[0]),
-                 (0, frame.shape[1] - background.shape[1])),
+                (
+                    (0, frame.shape[0] - background.shape[0]),
+                    (0, frame.shape[1] - background.shape[1]),
+                ),
                 mode="edge",
             )
-        background = ndi.gaussian_filter(background, sigma=0.8, mode="nearest")
+        background = ndi.gaussian_filter(background, sigma=float(shrink), mode="nearest")
     return np.minimum(background, frame).astype(np.float32, copy=False)
 
 

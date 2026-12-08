@@ -9,5 +9,6 @@ build/
 *.egg-info/
 examples/demo.ome.tif
 examples/results/
+otc-samples/
 
 .DS_Store

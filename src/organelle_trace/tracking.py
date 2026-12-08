@@ -91,9 +91,10 @@ def _select_target(
     if not unique_tracks:
         raise ConfigurationError("Segmentation produced no trackable cells")
     raise ConfigurationError(
-        "Multiple tracks were found. Set tracking.target.initial_point_xy=[x,y], "
-        "tracking.target.cell_number, or tracking.target.initial_label to choose "
-        "the single cell to quantify."
+        "Multiple tracks were found. Set tracking.target.cell_number to the "
+        "number drawn on the cell (or tracking.target.initial_point_xy=[x, y] "
+        "to click it). To print a number on every cell first, set "
+        "output.cell_numbers.label_all: true."
     )
 
 

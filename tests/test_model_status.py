@@ -47,4 +47,4 @@ def test_models_list_reports_cached_state(tmp_path, capsys) -> None:
     _models_list(tmp_path)
     output = capsys.readouterr().out
     line = next(row for row in output.splitlines() if row.startswith("cpsam_v2"))
-    assert "cached" in line
+    assert "incomplete" in line

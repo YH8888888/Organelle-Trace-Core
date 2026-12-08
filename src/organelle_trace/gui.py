@@ -114,6 +114,10 @@ def build_analysis_config(values: dict[str, Any]) -> dict[str, Any]:
     config["tracking"]["target"]["cell_number"] = _optional_int(
         values.get("target_cell_number", "")
     )
+    label_all = values.get("label_all_cells", False)
+    config["output"]["cell_numbers"]["label_all"] = (
+        label_all if isinstance(label_all, bool) else str(label_all) == "1"
+    )
     baseline_text = values.get("baseline_frames", "").strip()
     config["normalization"]["baseline_frames"] = (
         [int(item.strip()) for item in baseline_text.split(",") if item.strip()]
@@ -270,6 +274,7 @@ class OrganelleTraceApp(ttk.Frame):
             "target_x": tk.StringVar(),
             "target_y": tk.StringVar(),
             "target_cell_number": tk.StringVar(),
+            "label_all_cells": tk.BooleanVar(value=False),
             "baseline_frames": tk.StringVar(value="0,1,2,3,4"),
             "imported_labels_path": tk.StringVar(),
             "imported_labels_axes": tk.StringVar(value="TYX"),
@@ -333,13 +338,19 @@ class OrganelleTraceApp(ttk.Frame):
         ttk.Entry(
             analysis, textvariable=self.vars["target_cell_number"], width=14
         ).grid(row=3, column=0, sticky="ew", padx=4)
+        ttk.Checkbutton(
+            analysis,
+            text="Label every cell",
+            variable=self.vars["label_all_cells"],
+        ).grid(row=2, column=1, sticky="w", padx=4, pady=(10, 0))
         ttk.Label(
             analysis,
             text=(
-                "Cell numbers appear on overlay_frame0.png after a run. Fill one in "
-                "to re-quantify that cell; it takes priority over Target X/Y."
+                "Default overlay follows one cell: green outline, magenta fill, and "
+                "its stable number on every frame. Turn on “Label every cell” to read "
+                "a number, then put that number in Target cell # (it wins over X/Y)."
             ),
-            wraplength=640,
+            wraplength=520,
             justify="left",
         ).grid(row=3, column=1, columnspan=5, sticky="w", padx=8)
 
