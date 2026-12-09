@@ -26,7 +26,6 @@ from .io import read_tiff_input, resolve_tiff_sources
 from .mirrors import index_host, pypi_indexes
 from .model_manager import (
     DEFAULT_MODEL,
-    MODEL_CATALOG,
     DownloadProgress,
     backend_dependency_error,
     cache_is_usable,
@@ -62,6 +61,94 @@ def _png_chunk(kind: bytes, payload: bytes) -> bytes:
     )
 
 
+def target_point_warning(frame: np.ndarray, x: int, y: int) -> str | None:
+    """Warn when a click lands on a dim pixel that is unlikely to be a cell.
+
+    The preview does not run Cellpose, so this is a brightness check on the
+    frame the user is looking at. The pipeline still rejects a point that
+    falls on background after segmentation.
+    """
+
+    if frame.ndim != 2:
+        return None
+    height, width = frame.shape
+    if not (0 <= int(x) < width and 0 <= int(y) < height):
+        return (
+            f"Target point ({x}, {y}) is outside frame 0 "
+            f"({width} x {height} pixels)."
+        )
+    value = float(frame[int(y), int(x)])
+    finite = np.asarray(frame, dtype=float)
+    finite = finite[np.isfinite(finite)]
+    if finite.size == 0 or not np.isfinite(value):
+        return None
+    cutoff = float(np.percentile(finite, 40))
+    if value > cutoff:
+        return None
+    return (
+        f"Target point ({x}, {y}) looks like background in frame 0 "
+        f"(pixel {value:.4g}, below the 40th percentile {cutoff:.4g}). "
+        "Click a brighter pixel inside a cell. "
+        "A point that is still on background after segmentation is rejected "
+        "before the rest of the analysis."
+    )
+
+
+def resolve_gui_input(image_text: str, image_paths: list[Path]) -> Path | list[Path]:
+    """Return the TIFF the buttons should read, or raise before any output is written."""
+
+    if image_paths:
+        missing = [path for path in image_paths if not Path(path).is_file()]
+        if missing:
+            names = ", ".join(str(path) for path in missing)
+            raise ValueError(f"Choose an existing TIFF file or TIFF sequence. Missing: {names}")
+        return image_paths[0] if len(image_paths) == 1 else list(image_paths)
+    text = image_text.strip()
+    if not text:
+        raise ValueError(
+            "Choose a TIFF file before inspecting, previewing, or starting analysis."
+        )
+    path = Path(text)
+    # Path("") is the current directory, which exists, so a blank box must not
+    # be treated as an image. Only a real file is accepted.
+    if not path.is_file():
+        raise ValueError(f"Choose an existing TIFF file (not a folder): {path}")
+    return path
+
+
+def use_cjk_capable_font(root: tk.Misc) -> str | None:
+    """Point Tk's default fonts at a CJK face when the system has one.
+
+    The Tk file dialog on Linux draws with TkDefaultFont. A Latin-only font
+    leaves Chinese folder names blank and untypeable. Returns the family used,
+    or None when no CJK font is installed (see the troubleshooting note).
+    """
+
+    import tkinter.font as tkfont
+
+    families = set(tkfont.families(root))
+    preferred = (
+        "Noto Sans CJK SC",
+        "Noto Sans CJK JP",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+        "Droid Sans Fallback",
+        "Arial Unicode MS",
+    )
+    family = next((name for name in preferred if name in families), None)
+    if family is None:
+        return None
+    for font_name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+        try:
+            tkfont.nametofont(font_name).configure(family=family)
+        except tk.TclError:
+            continue
+    root.option_add("*Font", (family, 10))
+    return family
+
+
 def grayscale_png(array: np.ndarray) -> bytes:
     """Encode a uint8 2D array as PNG without an extra imaging dependency."""
 
@@ -84,6 +171,7 @@ def build_analysis_config(values: dict[str, Any]) -> dict[str, Any]:
     axes = values["axes"].strip().upper()
     config["input"]["axes"] = None if axes in {"", "AUTO"} else axes
     config["input"]["pixel_size_um"] = _optional_float(values["pixel_size_um"])
+    config["input"]["dpi"] = _optional_float(values.get("dpi", ""))
     config["input"]["time_interval_s"] = _optional_float(values["time_interval_s"])
     config["channels"]["cell"] = int(values["cell_channel"])
     config["channels"]["organelle"] = int(values["organelle_channel"])
@@ -98,11 +186,14 @@ def build_analysis_config(values: dict[str, Any]) -> dict[str, Any]:
         auto_download if isinstance(auto_download, bool) else str(auto_download) == "1"
     )
     config["organelle"]["mode"] = values["organelle_mode"]
-    background_method = values.get("background_method", "rolling_ball")
+    background_method = values.get("background_method", "gaussian")
     config["preprocess"]["background"]["method"] = background_method
     radius = _optional_float(values.get("background_radius_px", "50"))
     if radius is not None:
         config["preprocess"]["background"]["radius_px"] = radius
+    sigma = _optional_float(values.get("background_sigma_px", ""))
+    if sigma is not None:
+        config["preprocess"]["background"]["sigma_px"] = sigma
     config["output"]["directory"] = values["output_directory"].strip() or "results"
     x = _optional_int(values.get("target_x", ""))
     y = _optional_int(values.get("target_y", ""))
@@ -260,8 +351,9 @@ class OrganelleTraceApp(ttk.Frame):
         super().__init__(master, padding=14)
         self.master = master
         self.master.title("Organelle Trace")
-        self.master.geometry("960x800")
-        self.master.minsize(820, 620)
+        self.master.geometry("980x920")
+        self.master.minsize(860, 700)
+        self._preview_frame: np.ndarray | None = None
         self.image_paths: list[Path] = []
         self.grid(sticky="nsew")
         master.rowconfigure(0, weight=1)
@@ -277,21 +369,29 @@ class OrganelleTraceApp(ttk.Frame):
             "output_directory": tk.StringVar(value=str(Path.cwd() / "results")),
             "axes": tk.StringVar(value="Auto"),
             "pixel_size_um": tk.StringVar(),
+            "dpi": tk.StringVar(),
             "time_interval_s": tk.StringVar(),
             "cell_channel": tk.StringVar(value="0"),
             "organelle_channel": tk.StringVar(value="0"),
             "segmentation_backend": tk.StringVar(value="threshold"),
             "organelle_mode": tk.StringVar(value="threshold"),
-            "background_method": tk.StringVar(value="rolling_ball"),
+            "background_method": tk.StringVar(value="gaussian"),
             "background_radius_px": tk.StringVar(value="50"),
+            "background_sigma_px": tk.StringVar(value="60"),
             "target_x": tk.StringVar(),
             "target_y": tk.StringVar(),
             "target_cell_number": tk.StringVar(),
             "label_all_cells": tk.BooleanVar(value=False),
-            "baseline_frames": tk.StringVar(value="0,1,2,3,4"),
+            "baseline_frames": tk.StringVar(value="0"),
             "imported_labels_path": tk.StringVar(),
             "imported_labels_axes": tk.StringVar(value="TYX"),
-            "cellpose_model": tk.StringVar(value=MODEL_CATALOG[DEFAULT_MODEL].display_name),
+            "cellpose_model": tk.StringVar(
+                value=next(
+                    label
+                    for label in display_choices()
+                    if label.startswith(f"{DEFAULT_MODEL} —")
+                )
+            ),
             "cellpose_model_directory": tk.StringVar(),
             "auto_download_model": tk.BooleanVar(value=True),
             "status": tk.StringVar(value="Choose a TIFF file to begin."),
@@ -320,10 +420,12 @@ class OrganelleTraceApp(ttk.Frame):
             ["Auto", "YX", "CYX", "TYX", "TCYX", "YXC", "TYXC", "TZYX", "TCZYX"],
         )
         self._labeled_entry(settings, 1, "Pixel size (µm)", "pixel_size_um")
-        self._labeled_entry(settings, 2, "Frame interval (s)", "time_interval_s")
-        self._labeled_entry(settings, 3, "Cell channel", "cell_channel")
-        self._labeled_entry(settings, 4, "Organelle channel", "organelle_channel")
-        self._labeled_entry(settings, 5, "Baseline frames", "baseline_frames")
+        self._labeled_entry(settings, 2, "DPI (if no µm)", "dpi")
+        self._labeled_entry(settings, 3, "Frame interval (s)", "time_interval_s")
+        self._labeled_entry(settings, 4, "Cell channel", "cell_channel")
+        self._labeled_entry(settings, 5, "Organelle channel", "organelle_channel")
+        self._labeled_entry(settings, 6, "Baseline frames", "baseline_frames")
+        settings.columnconfigure(6, weight=1)
 
         analysis = ttk.LabelFrame(self, text="Analysis settings", padding=10)
         analysis.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
@@ -337,14 +439,16 @@ class OrganelleTraceApp(ttk.Frame):
         )
         self._labeled_entry(analysis, 2, "Target X", "target_x")
         self._labeled_entry(analysis, 3, "Target Y", "target_y")
-        self._labeled_combo(
+        self.background_combo = self._labeled_combo(
             analysis,
             4,
             "Background",
             "background_method",
-            ["rolling_ball", "gaussian", "global_median", "none"],
+            ["gaussian", "rolling_ball", "global_median", "none"],
         )
-        self._labeled_entry(analysis, 5, "BG radius (px)", "background_radius_px")
+        self.background_combo.bind(
+            "<<ComboboxSelected>>", lambda _event: self._sync_background_fields()
+        )
         ttk.Label(analysis, text="Target cell # (optional)").grid(
             row=2, column=0, sticky="w", padx=4, pady=(10, 0)
         )
@@ -366,6 +470,23 @@ class OrganelleTraceApp(ttk.Frame):
             wraplength=520,
             justify="left",
         ).grid(row=3, column=1, columnspan=5, sticky="w", padx=8)
+        ttk.Label(analysis, text="Gaussian sigma (px)").grid(
+            row=4, column=0, sticky="w", padx=4, pady=(10, 0)
+        )
+        self.sigma_entry = ttk.Entry(
+            analysis, textvariable=self.vars["background_sigma_px"], width=14
+        )
+        self.sigma_entry.grid(row=5, column=0, sticky="ew", padx=4)
+        ttk.Label(analysis, text="Rolling-ball radius (px)").grid(
+            row=4, column=1, sticky="w", padx=4, pady=(10, 0)
+        )
+        self.radius_entry = ttk.Entry(
+            analysis, textvariable=self.vars["background_radius_px"], width=14
+        )
+        self.radius_entry.grid(row=5, column=1, sticky="ew", padx=4)
+        self.background_hint = ttk.Label(analysis, text="")
+        self.background_hint.grid(row=5, column=2, columnspan=4, sticky="w", padx=8)
+        self._sync_background_fields()
 
         model_frame = ttk.LabelFrame(self, text="Cellpose model", padding=10)
         model_frame.grid(row=6, column=0, columnspan=3, sticky="ew", pady=6)
@@ -436,11 +557,40 @@ class OrganelleTraceApp(ttk.Frame):
 
     def _labeled_combo(
         self, parent: ttk.Frame, column: int, label: str, key: str, choices: list[str]
-    ) -> None:
+    ) -> ttk.Combobox:
         ttk.Label(parent, text=label).grid(row=0, column=column, sticky="w", padx=4)
-        ttk.Combobox(
+        combo = ttk.Combobox(
             parent, textvariable=self.vars[key], values=choices, state="readonly", width=15
-        ).grid(row=1, column=column, sticky="ew", padx=4)
+        )
+        combo.grid(row=1, column=column, sticky="ew", padx=4)
+        return combo
+
+    def _sync_background_fields(self) -> None:
+        method = str(self.vars["background_method"].get())
+        if method == "gaussian":
+            self.sigma_entry.configure(state="normal")
+            self.radius_entry.configure(state="disabled")
+            self.background_hint.configure(
+                text="Gaussian uses sigma (px). The rolling-ball radius is ignored."
+            )
+        elif method == "rolling_ball":
+            self.sigma_entry.configure(state="disabled")
+            self.radius_entry.configure(state="normal")
+            self.background_hint.configure(
+                text="Rolling ball uses radius (px). Gaussian sigma is ignored."
+            )
+        else:
+            self.sigma_entry.configure(state="disabled")
+            self.radius_entry.configure(state="disabled")
+            self.background_hint.configure(
+                text=f"{method} does not use sigma or radius."
+            )
+
+    def _clear_target(self) -> None:
+        self.vars["target_x"].set("")
+        self.vars["target_y"].set("")
+        self.vars["target_cell_number"].set("")
+        self._preview_frame = None
 
     def _choose_image(self) -> None:
         path = filedialog.askopenfilename(
@@ -448,6 +598,7 @@ class OrganelleTraceApp(ttk.Frame):
             filetypes=[("TIFF images", ("*.tif", "*.tiff")), ("All files", "*.*")],
         )
         if path:
+            self._clear_target()
             self.image_paths = [Path(path)]
             self.vars["image"].set(path)
             self.vars["output_directory"].set(str(Path(path).with_name(Path(path).stem + "_results")))
@@ -464,6 +615,7 @@ class OrganelleTraceApp(ttk.Frame):
             paths = resolve_tiff_sources(list(selected))
             if len(paths) < 2:
                 raise ValueError("Choose at least two TIFF files for a sequence")
+            self._clear_target()
             self.image_paths = paths
             self.vars["image"].set(
                 f"{len(paths)} TIFF frames: {paths[0].name} ... {paths[-1].name}"
@@ -518,12 +670,7 @@ class OrganelleTraceApp(ttk.Frame):
         return {key: variable.get() for key, variable in self.vars.items()}
 
     def _input_source(self) -> Path | list[Path]:
-        if self.image_paths:
-            return self.image_paths[0] if len(self.image_paths) == 1 else list(self.image_paths)
-        path = Path(self.vars["image"].get())
-        if not path.exists():
-            raise ValueError("Choose an existing TIFF file or TIFF sequence")
-        return path
+        return resolve_gui_input(str(self.vars["image"].get()), self.image_paths)
 
     def _prepared_config(self) -> tuple[dict[str, Any], Path]:
         self._input_source()
@@ -539,7 +686,11 @@ class OrganelleTraceApp(ttk.Frame):
     def _inspect(self) -> None:
         try:
             _, config_path = self._prepared_config()
-            image = read_tiff_input(self._input_source(), load_config(config_path))
+            config = load_config(config_path)
+            image = read_tiff_input(self._input_source(), config)
+            note = config.get("_calibration_note")
+            if note:
+                self._write_log(str(note))
             self._write_log(json.dumps(image.metadata_dict(), indent=2, ensure_ascii=False))
             self.vars["status"].set("Metadata inspection complete.")
         except Exception as exc:
@@ -553,6 +704,10 @@ class OrganelleTraceApp(ttk.Frame):
             channel = int(config["channels"]["cell"])
             prepared = preprocess(image, config)
             frame = prepared.segmentation_view[0].astype(float)
+            self._preview_frame = frame
+            note = config.get("_calibration_note")
+            if note:
+                self._write_log(str(note))
             if min(frame.shape) <= 1:
                 raise ValueError(
                     f"The TIFF was interpreted as a {frame.shape[1]} x {frame.shape[0]} image. "
@@ -635,7 +790,13 @@ class OrganelleTraceApp(ttk.Frame):
             canvas.delete("target")
             canvas.create_line(event.x - 8, event.y, event.x + 8, event.y, fill="red", width=2, tags="target")
             canvas.create_line(event.x, event.y - 8, event.x, event.y + 8, fill="red", width=2, tags="target")
-            self.vars["status"].set(f"Selected target point: x={x}, y={y}")
+            warning = target_point_warning(self._preview_frame, x, y) if self._preview_frame is not None else None
+            if warning:
+                self._write_log(warning)
+                self.vars["status"].set(warning)
+                messagebox.showwarning("Target point looks like background", warning, parent=window)
+            else:
+                self.vars["status"].set(f"Selected target point: x={x}, y={y}")
 
         canvas.bind("<Button-1>", choose)
 
@@ -698,6 +859,8 @@ class OrganelleTraceApp(ttk.Frame):
         except Exception as exc:
             messagebox.showerror("Invalid settings", str(exc))
             return
+        if not self._confirm_target_point():
+            return
         image_path = self._input_source()
         output_path = self.vars["output_directory"].get()
         self.run_button.configure(state="disabled")
@@ -721,15 +884,59 @@ class OrganelleTraceApp(ttk.Frame):
         self._pump(channel, self._finished, self._failed)
         threading.Thread(target=worker, daemon=True).start()
 
+    def _cell_count(self, output: Path) -> int | None:
+        provenance = Path(output) / "provenance.json"
+        if not provenance.is_file():
+            return None
+        try:
+            payload = json.loads(provenance.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        count = payload.get("cell_count")
+        return int(count) if isinstance(count, int) else None
+
+    def _confirm_target_point(self) -> bool:
+        x = _optional_int(str(self.vars["target_x"].get()))
+        y = _optional_int(str(self.vars["target_y"].get()))
+        if x is None or y is None:
+            return True
+        frame = self._preview_frame
+        if frame is None:
+            try:
+                config = build_analysis_config(self._values())
+                image = read_tiff_input(self._input_source(), config)
+                prepared = preprocess(image, config)
+                frame = prepared.segmentation_view[0].astype(float)
+                self._preview_frame = frame
+            except Exception:
+                return True
+        warning = target_point_warning(frame, x, y)
+        if warning is None:
+            return True
+        self._write_log(warning)
+        return bool(
+            messagebox.askyesno(
+                "Target point looks like background",
+                warning + "\n\nContinue anyway?",
+            )
+        )
+
     def _finished(self, output: Path) -> None:
         self.run_button.configure(state="normal")
-        self.vars["status"].set(f"Complete: {output}")
+        count = self._cell_count(Path(output))
+        count_line = f"Cells found: {count}." if count is not None else "Analysis complete."
+        self.vars["status"].set(f"{count_line} {output}")
         self._write_log(
-            f"Analysis complete.\nResults: {output}\n"
+            f"{count_line}\nResults: {output}\n"
+            "Per-cell rows are in cells_by_frame.csv. "
+            "measurements.csv is the quantified target.\n"
             "Open report.html for QC and the final-frame track overlay.\n"
             "Open overlay.ome.tif in Fiji to inspect all frames.\n"
         )
-        messagebox.showinfo("Analysis complete", f"Results were written to:\n{output}")
+        messagebox.showinfo(
+            "Analysis complete",
+            f"{count_line}\n\nResults were written to:\n{output}",
+        )
 
     def _failed(self, exc: Exception) -> None:
         self.run_button.configure(state="normal")
@@ -741,6 +948,10 @@ class OrganelleTraceApp(ttk.Frame):
         name = name_for_display(str(self.vars["cellpose_model"].get()))
         directory = str(self.vars["cellpose_model_directory"].get() or "").strip() or None
         path = cached_model_path(name, directory)
+        if backend_dependency_error(model_spec(name)):
+            self.model_status.configure(text="dinov3 is missing")
+            self.download_button.configure(text="Download model")
+            return
         if path is not None and cache_is_usable(path):
             try:
                 size = path.stat().st_size
@@ -879,6 +1090,13 @@ def main() -> None:
         ttk.Style().theme_use("vista")
     except tk.TclError:
         pass
+    family = use_cjk_capable_font(root)
+    if family is None:
+        print(
+            "No CJK-capable Tk font was found. Chinese folder names may be blank "
+            "in the file dialog. Install fonts-noto-cjk or fonts-wqy-microhei.",
+            file=sys.stderr,
+        )
     OrganelleTraceApp(root)
     root.mainloop()
 

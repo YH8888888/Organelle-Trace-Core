@@ -142,7 +142,7 @@ def preprocess(image: ImageData, config: dict) -> PreprocessResult:
     background = estimate_background(
         registered,
         method=str(background_config.get("method", "gaussian")),
-        sigma_px=float(background_config.get("sigma_px", 25.0)),
+        sigma_px=float(background_config.get("sigma_px", 60.0)),
         radius_px=float(background_config.get("radius_px", 50.0)),
     )
     measurement = registered - background

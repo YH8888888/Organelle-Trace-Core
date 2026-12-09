@@ -18,11 +18,11 @@ from . import __version__
 from .config import load_config, public_config, validate_config
 from .io import read_tiff_input, write_label_tiff
 from .model_manager import ProgressCallback
-from .normalization import normalize
+from .normalization import normalize, resolve_baseline_frames
 from .numbering import cell_inventory
 from .preprocess import preprocess
 from .qc import apply_qc
-from .quantification import quantify
+from .quantification import per_cell_rows, quantify
 from .report import write_report
 from .segmentation import resolve_cellpose_model, segment_cells
 from .tracking import track_cells
@@ -120,6 +120,8 @@ def run_pipeline(
         config = _apply_overrides(config, overrides)
         validate_config(config)
     image = read_tiff_input(image_path, config)
+    for note in resolve_baseline_frames(config, int(image.data.shape[0])):
+        print(note)
     preprocessed = preprocess(image, config)
     resolution = None
     if config["segmentation"]["backend"] == "cellpose":
@@ -160,6 +162,8 @@ def run_pipeline(
         "config_sha256": _sha256(Path(config_path).resolve()),
         "selected_track_id": tracking.selected_track_id,
         "cell_count": len(inventory),
+        "calibration": config.get("_calibration_note"),
+        "baseline_frames": config["normalization"].get("baseline_frames"),
         "segmentation": {
             "backend": config["segmentation"]["backend"],
             "model": resolution.provenance() if resolution is not None else None,
@@ -191,7 +195,16 @@ def run_pipeline(
     )
     _write_csv(output / "tracks.csv", tracking.rows)
     _write_csv(output / "cells.csv", inventory)
+    pixel_x = image.metadata["pixel_size_x_um"].value
+    pixel_y = image.metadata["pixel_size_y_um"].value
+    pixel_area = (
+        float(pixel_x) * float(pixel_y)
+        if pixel_x is not None and pixel_y is not None
+        else None
+    )
+    _write_csv(output / "cells_by_frame.csv", per_cell_rows(tracking, quantified, pixel_area))
     _write_csv(output / "measurements.csv", quantified.rows)
+    print(f"Cells found: {len(inventory)}")
     qc_rows = [
         {
             "track_id": row["track_id"],

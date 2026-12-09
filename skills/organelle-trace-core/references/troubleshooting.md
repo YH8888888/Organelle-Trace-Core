@@ -40,6 +40,9 @@ cells blink out for a frame or two.
 | Everything flagged `low_signal_to_background` | Wrong `channels.organelle`, or background removed the signal | Verify the channel on `background_corrected_frame0.ome.tif` |
 | `saturated` on many frames | Detector clipping, common with 8-bit exports | Nothing to fix retrospectively; note it and prefer raw 16-bit |
 | `delta_f_over_f0` is empty | `normalization.baseline_frames` not set, or `baseline_near_zero` | Set baseline frames, or report `background_corrected_sum` instead |
+| Baseline includes the after frame of a 2-frame stack | The old GUI default was `0,1,2,3,4` | Leave baseline as `0`. Frames that do not exist are dropped, and a baseline that covers every frame loses its last frame, with a log warning |
+| `area_um2` is empty | No pixel size and no DPI | Set `input.pixel_size_um` or `input.dpi` (`µm/px = 25400 / DPI`). If both are set, the pixel size wins and the log says so |
+| Gaussian finds too few cells | Sigma left at the old 25 px default | Use sigma 60 (`--background-sigma 60` or the GUI field). Radius applies only to rolling ball |
 
 ## Cellpose
 
@@ -49,6 +52,9 @@ cells blink out for a frame or two.
 | `Model 'cpdino' uses the DINOv3 ViT-L backbone, but the dinov3 package is not installed` | `cpdino` / `cpdino-vitb` need the separate DINOv3 package | Install it (below), or measure with `cpsam_v2` |
 | `NameError: name 'dinov3_vitl16' is not defined` | Same missing package, but reported by Cellpose instead of Core: `cellpose/vit.py` swallows the import error | Same fix; prefer `organelle-trace models list`, which now marks such models `unusable` |
 | `models list` says `cached` but the run fails | A weight file can be present while its backbone package is missing | Treat `cached, unusable` as not installed |
+| GUI says `cached: 1.1 GB` for CPDINO | The weight file is present but `dinov3` is not installed | The status now says `dinov3 is missing`. Install with `python -m organelle_trace.dinov3_setup` (`--help` only prints help) |
+| `start_organelle_trace.sh` exits before the window | This Python has no tkinter | Linux: `sudo apt install python3-tk`. Or `./start_organelle_trace.sh --python "$(uv python find 3.12)"` after `uv python install 3.12`. macOS: `brew install python-tk@3.12` |
+| Chinese folder names are blank in the file dialog | Tk is using a Latin-only font | Install `fonts-noto-cjk` or `fonts-wqy-microhei` and start again. The GUI switches to that font when it is installed |
 | First run appears to hang | ~1.2 GB weight download | `organelle-trace models list` to see cache state; `models download NAME` to watch progress |
 | Download never starts, or a tiny file is "cached" | `huggingface.co` is blocked, or a previous attempt saved an error page | `export HF_ENDPOINT=https://hf-mirror.com` then `organelle-trace models download cpsam_v2 --force`. Delete an empty or HTML file in the cache if `models list` says `incomplete` |
 | **Install Cellpose** spins and the weight download never follows | pip could not be started (Windows `pythonw`, or a console encoding error) and the error was discarded | Update to this version and click the button again; the dialog now shows the pip error. Or run `.venv\Scripts\python.exe -m pip install "cellpose>=4.0"` |

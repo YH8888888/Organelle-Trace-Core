@@ -4,6 +4,16 @@ All notable changes to Organelle Trace Core are documented here.
 
 ## Unreleased
 
+- GUI and config: gaussian background sigma defaults to 60 px (it was 25, which
+  split the sample into 8 cells instead of 9). The sigma and rolling-ball
+  radius fields enable only for the method that uses them. `input.dpi` is an
+  alternative to µm/px (`25400 / DPI`); an explicit pixel size wins and the
+  choice is printed. `cells_by_frame.csv` has one row per cell per frame
+  (`cell_number`, `frame`, `area_px`, `area_um2`, centroids, `is_target`, and
+  intensity when that cell was measured). The GUI reports the cell count.
+  Baseline frames default to `0` and are clamped so they cannot cover every
+  frame. `python -m organelle_trace.dinov3_setup --help` prints help instead
+  of installing;
 - overlay: the default follows one cell (green outline, magenta fill, stable
   yellow number and centroid on every frame). `output.cell_numbers.label_all`
   numbers every cell when you still need to choose the target. The base image

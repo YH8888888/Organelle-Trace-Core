@@ -26,6 +26,14 @@ The environment is created in ./.venv and reused on later launches.
 EOF
 }
 
+TK_HINT="$(cat <<'EOF'
+This Python has no tkinter, so the window cannot open.
+  Linux (Debian/Ubuntu): sudo apt install python3-tk
+    With uv: uv python install 3.12 && ./start_organelle_trace.sh --python "$(uv python find 3.12)"
+  macOS: install the python.org build, or run: brew install python-tk@3.12
+EOF
+)"
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --python)
@@ -76,10 +84,9 @@ if sys.version_info < (3, 10):
 print(f"Using Python {sys.version.split()[0]} from {sys.executable}")
 PY
 
-    # The GUI is Tk-based. macOS system Python and some Homebrew builds ship
-    # without tkinter, which would otherwise fail only when the window opens.
-    "$PYTHON_CMD" -c "import tkinter" >/dev/null 2>&1 || fail \
-        "This Python has no tkinter. Install python.org's macOS build, or run: brew install python-tk@3.12"
+    # The GUI is Tk-based. Some Linux and macOS Pythons ship without tkinter,
+    # which would otherwise fail only when the window opens.
+    "$PYTHON_CMD" -c "import tkinter" >/dev/null 2>&1 || fail "$TK_HINT"
 
     echo
     echo "Organelle Trace first-time setup"
@@ -100,6 +107,8 @@ if [ "$SETUP_ONLY" = true ]; then
     echo "Skipping the GUI (--setup-only). Start it later with: ./start_organelle_trace.sh"
     exit 0
 fi
+
+"$VENV/bin/python" -c "import tkinter" >/dev/null 2>&1 || fail "$TK_HINT"
 
 # Optional: warn early instead of failing after the user clicks Start analysis.
 if ! "$VENV/bin/python" -c "import cellpose" >/dev/null 2>&1; then

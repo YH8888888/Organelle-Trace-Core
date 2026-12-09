@@ -399,15 +399,27 @@ def catalog_names() -> list[str]:
     return [spec.name for spec in MODEL_SPECS]
 
 
+def choice_label(spec: ModelSpec) -> str:
+    """Dropdown text. The catalog id keeps two similar display names distinct."""
+
+    return f"{spec.name} — {spec.display_name}"
+
+
 def display_choices() -> list[str]:
-    return [spec.display_name for spec in MODEL_SPECS]
+    return list(dict.fromkeys(choice_label(spec) for spec in MODEL_SPECS))
 
 
 def name_for_display(display: str) -> str:
+    text = str(display).strip()
+    if text in MODEL_CATALOG:
+        return text
+    head = text.split("—", 1)[0].strip()
+    if head in MODEL_CATALOG:
+        return head
     for spec in MODEL_SPECS:
-        if spec.display_name == display:
+        if spec.display_name == text or choice_label(spec) == text:
             return spec.name
-    return display
+    return text
 
 
 def backend_dependency_error(spec: ModelSpec | None) -> str | None:

@@ -440,6 +440,7 @@ results/
 ├── metadata.json
 ├── provenance.json
 ├── measurements.csv
+├── cells_by_frame.csv
 ├── tracks.csv
 ├── cells.csv
 ├── qc.csv
@@ -453,6 +454,16 @@ results/
 
 `cells.csv` has one row per cell with its number, frame count, first/last frame,
 mean area, and a `selected` column marking the cell that was quantified.
+
+`cells_by_frame.csv` has one row per cell per frame: `cell_number`, `frame`,
+`area_px`, `area_um2` (empty when no pixel size or DPI is known), `centroid_x`,
+`centroid_y`, `is_target`, and the intensity columns for the quantified target.
+`measurements.csv` is still the quantified target series.
+
+Set `input.dpi` when you know dots per inch instead of µm/px. The conversion is
+`µm/px = 25400 / DPI`. If `pixel_size_um` (or the x/y fields) is also set, that
+pixel size is used and the log says DPI was ignored. Gaussian background
+`sigma_px` defaults to 60.
 
 ## 细胞编号 / Cell numbering
 
