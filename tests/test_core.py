@@ -192,6 +192,27 @@ def test_static_tiff_directory_runs_as_movie(tmp_path: Path) -> None:
     assert tifffile.imread(output / "overlay.ome.tif").shape == (3, 48, 52, 3)
 
 
+def test_large_rolling_ball_does_not_impress_rings_on_a_smooth_field() -> None:
+    """A broad illumination bowl must not come back as concentric ripples."""
+
+    from organelle_trace.preprocess import _rolling_ball_frame
+
+    size = 360
+    yy, xx = np.indices((size, size))
+    bowl = 30.0 + 90.0 * np.exp(-((yy - 180) ** 2 + (xx - 180) ** 2) / (2 * 130.0**2))
+    background = _rolling_ball_frame(bowl.astype(np.float32), 90)
+    residual = np.maximum(bowl - background, 0)
+    radius = np.hypot(yy - 180, xx - 180)
+    profile = [
+        float(residual[(radius >= rad) & (radius < rad + 4)].mean())
+        for rad in range(10, 160, 4)
+    ]
+    differences = np.diff(profile)
+    ripples = int(np.sum(differences[1:] * differences[:-1] < 0))
+    assert ripples < 3
+    assert max(profile) < 30.0
+
+
 def test_rolling_ball_rejects_smooth_ring_background(tmp_path: Path) -> None:
     size = 160
     yy, xx = np.indices((size, size))

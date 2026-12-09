@@ -113,9 +113,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "directory": "results",
         "cell_numbers": {
             "enabled": True,
-            "color": [255, 255, 255],
+            "color": [255, 230, 0],
             "scale": None,
-            "show_all_cell_boundaries": True,
+            # Typical run follows one cell across treatment. Number every cell
+            # only when choosing which one that is.
+            "label_all": False,
+            "show_all_cell_boundaries": False,
         },
     },
 }
@@ -253,7 +256,8 @@ def _validate_cell_numbers(settings: Any) -> None:
         raise ConfigurationError("output.cell_numbers must be a mapping")
     for key, default in (
         ("enabled", True),
-        ("show_all_cell_boundaries", True),
+        ("label_all", False),
+        ("show_all_cell_boundaries", False),
     ):
         if not isinstance(settings.get(key, default), bool):
             raise ConfigurationError(f"output.cell_numbers.{key} must be true or false")

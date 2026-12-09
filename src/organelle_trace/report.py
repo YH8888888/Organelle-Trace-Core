@@ -81,11 +81,11 @@ def write_report(
   <h2>Image overlay</h2>
   <img class="overlay" src="{html.escape(overlay_preview)}" alt="Final-frame cell track and organelle overlay">
   <p class="note">Final frame with the complete trajectory history.</p>
-  <p class="note"><span class="cyan">Cyan</span>: selected cell boundary;
-  <span class="yellow">yellow</span>: centroid and trajectory;
-  <span class="magenta">magenta</span>: organelle measurement region;
-  <span class="white">white</span>: cell number (same number as the cell_number
-  column in cells.csv and tracks.csv).</p>
+  <p class="note">Default: only the tracked target cell is drawn (green outline,
+  magenta fill, yellow number and centroid). The number is its stable track id
+  on every frame. Set <code>output.cell_numbers.label_all: true</code> to number
+  every cell when you still need to choose the target. The same drawing is
+  <code>scripts/fiji_overlay.ijm</code>.</p>
   <p class="note">Open overlay.ome.tif in Fiji to inspect every frame.</p>
   <p class="note">The overlay base is background-corrected. Review
   background_model_frame0.ome.tif, background_corrected_frame0.ome.tif, and

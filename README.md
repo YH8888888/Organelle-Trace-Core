@@ -278,11 +278,14 @@ segmentation:
     allow_unknown_model: false # 允许透传上游新名字 / pass through a new upstream name
 ```
 
-缓存位置依次取 `ORGANELLE_TRACE_MODEL_DIR`、`CELLPOSE_LOCAL_MODELS_PATH`、`~/.cellpose/models`，因此已由 Cellpose 图形界面下载过的权重会被直接复用。下载先写入 `<名称>.part`，校验通过后再原子替换，中断不会留下看似完整的半截文件；支持 `Range` 续传。每次运行的 `provenance.json` 会记录 `segmentation.model`（名称、路径、字节数、SHA-256、是否本次下载），配合 `expected_sha256` 可固定上游模型版本。
+缓存位置依次取 `ORGANELLE_TRACE_MODEL_DIR`、`CELLPOSE_LOCAL_MODELS_PATH`、`~/.cellpose/models`，因此已由 Cellpose 图形界面下载过的权重会被直接复用。下载地址默认是 Hugging Face；若该主机无法连接，会改用环境变量 `HF_ENDPOINT`（例如 `https://hf-mirror.com`）以及 `hf-mirror.com`。空文件或网页错误页不会再被当成“已经下载完成”。下载先写入 `<名称>.part`，校验通过后再原子替换，中断不会留下看似完整的半截文件；支持 `Range` 续传。每次运行的 `provenance.json` 会记录 `segmentation.model`（名称、路径、字节数、SHA-256、是否本次下载），配合 `expected_sha256` 可固定上游模型版本。
 
 The cache is resolved from `ORGANELLE_TRACE_MODEL_DIR`, then
 `CELLPOSE_LOCAL_MODELS_PATH`, then `~/.cellpose/models`, so weights already
-fetched by the Cellpose GUI are reused. Downloads go to `<name>.part` and are
+fetched by the Cellpose GUI are reused. Weights are fetched from Hugging Face.
+If that host cannot be reached, the downloader tries `HF_ENDPOINT` (for example
+`https://hf-mirror.com`) and then `hf-mirror.com`. An empty file or an HTML
+error page is not treated as a finished download. Downloads go to `<name>.part` and are
 atomically moved into place after verification, so an interrupted run never
 leaves a truncated file that looks cached; `Range` resume is supported. Each run
 records `segmentation.model` in `provenance.json` (name, path, bytes, SHA-256,
@@ -453,20 +456,17 @@ mean area, and a `selected` column marking the cell that was quantified.
 
 ## 细胞编号 / Cell numbering
 
-编号就是追踪 ID，因此同一个编号在整段影像中始终指向同一个细胞。编号默认开启，
-并在 `overlay.ome.tif`、`overlay_frame0.png` 和 `overlay_last_frame.png` 上绘制。
+编号就是追踪 ID，因此同一个编号在整段影像中始终指向同一个细胞。默认只标出正在追踪的那一个细胞（绿边、品红填充、黄字和质心）。需要先认细胞时，把 `label_all` 设为 `true`，每个细胞都会编号。
 
-Cell numbers are the tracking ids, so one number always refers to the same cell
-throughout the movie. Numbering is on by default and is drawn onto
-`overlay.ome.tif`, `overlay_frame0.png`, and `overlay_last_frame.png`.
+The number is the tracking id, so it stays on the same cell for the whole movie. The default overlay draws only the cell being followed (green outline, magenta fill, yellow number and centroid). Set `label_all: true` when you still need a number on every cell in order to choose the target.
 
 ```yaml
 output:
   cell_numbers:
-    enabled: true              # 关闭则只画选中细胞的青色边界
-    color: [255, 255, 255]     # 数字颜色 RGB
+    enabled: true              # false 则不画编号
+    color: [255, 230, 0]       # 数字颜色 RGB
     scale: null                # null = 按图像尺寸自动选择 1-6
-    show_all_cell_boundaries: true   # 用灰色细边标出其他细胞
+    label_all: false           # true = 给每个细胞编号，便于挑选目标
 
 tracking:
   target:

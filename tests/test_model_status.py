@@ -19,7 +19,7 @@ def test_backend_dependency_error_never_raises() -> None:
         assert message is not None
         assert "dinov3" in message
         # The hint has to be copy-pasteable, not just a package name.
-        assert "pip install" in message
+        assert "organelle_trace.dinov3_setup" in message
     else:
         assert message is None
 
@@ -47,4 +47,4 @@ def test_models_list_reports_cached_state(tmp_path, capsys) -> None:
     _models_list(tmp_path)
     output = capsys.readouterr().out
     line = next(row for row in output.splitlines() if row.startswith("cpsam_v2"))
-    assert "cached" in line
+    assert "incomplete" in line

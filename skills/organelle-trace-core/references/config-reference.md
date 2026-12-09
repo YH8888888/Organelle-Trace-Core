@@ -170,9 +170,10 @@ negative slope; otherwise the row gets `bleach_fit_insufficient_points` or
 |---|---|---|
 | `directory` | path | `results` |
 | `cell_numbers.enabled` | bool | `true` |
-| `cell_numbers.color` | `[R, G, B]` | `[255, 255, 255]` |
+| `cell_numbers.color` | `[R, G, B]` | `[255, 230, 0]` |
 | `cell_numbers.scale` | int ≥ 1 \| null | `null` = auto (1–6 by image size) |
-| `cell_numbers.show_all_cell_boundaries` | bool | `true` |
+| `cell_numbers.label_all` | bool | `false` — number only the tracked target; `true` numbers every cell |
+| `cell_numbers.show_all_cell_boundaries` | bool | `false` — same effect as `label_all` |
 
 Each tracked cell is drawn with its stable track id as a number, on
 `overlay.ome.tif` and both PNG previews. Disable it if the numbering would cover
