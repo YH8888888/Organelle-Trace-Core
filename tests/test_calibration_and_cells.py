@@ -8,6 +8,7 @@ import pytest
 import tifffile
 import yaml
 
+import organelle_trace
 from organelle_trace.config import DEFAULT_CONFIG, load_config
 from organelle_trace.dinov3_setup import main as dinov3_main
 from organelle_trace.gui import (
@@ -19,6 +20,12 @@ from organelle_trace.io import UM_PER_INCH, calibration_from_dpi, read_tiff
 from organelle_trace.model_manager import display_choices, name_for_display
 from organelle_trace.normalization import resolve_baseline_frames
 from organelle_trace.pipeline import run_pipeline
+
+
+def test_package_version_is_0_3_0() -> None:
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    assert organelle_trace.__version__ == "0.3.0"
+    assert 'version = "0.3.0"' in pyproject.read_text(encoding="utf-8")
 
 
 def test_gaussian_sigma_defaults_to_60(tmp_path: Path) -> None:

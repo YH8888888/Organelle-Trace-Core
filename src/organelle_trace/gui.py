@@ -21,6 +21,7 @@ import tifffile
 import yaml
 from scipy import ndimage as ndi
 
+from . import __version__
 from .config import DEFAULT_CONFIG, load_config
 from .io import read_tiff_input, resolve_tiff_sources
 from .mirrors import index_host, pypi_indexes
@@ -350,7 +351,7 @@ class OrganelleTraceApp(ttk.Frame):
     def __init__(self, master: tk.Tk) -> None:
         super().__init__(master, padding=14)
         self.master = master
-        self.master.title("Organelle Trace")
+        self.master.title(f"Organelle Trace {__version__}")
         self.master.geometry("980x920")
         self.master.minsize(860, 700)
         self._preview_frame: np.ndarray | None = None
@@ -398,7 +399,9 @@ class OrganelleTraceApp(ttk.Frame):
         }
 
     def _build(self) -> None:
-        title = ttk.Label(self, text="Organelle Trace", font=("Segoe UI", 18, "bold"))
+        title = ttk.Label(
+            self, text=f"Organelle Trace {__version__}", font=("Segoe UI", 18, "bold")
+        )
         title.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Label(
             self,
