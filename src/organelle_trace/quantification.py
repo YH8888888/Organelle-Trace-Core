@@ -175,3 +175,57 @@ def quantify(
         )
         rows.append(row)
     return QuantificationResult(rows=rows, organelle_labels=organelle_labels)
+
+
+_INTENSITY_COLUMNS = (
+    "raw_sum",
+    "raw_mean",
+    "background_corrected_sum",
+    "background_corrected_mean",
+    "background_corrected_median",
+    "positive_sum",
+    "positive_mean",
+    "signal_to_background",
+    "delta_f_over_f0",
+    "focus_score",
+)
+
+
+def per_cell_rows(
+    tracking: TrackingResult,
+    quantified: QuantificationResult,
+    pixel_area: float | None,
+) -> list[dict[str, Any]]:
+    """One row per cell per frame, including cells that were not the tracked target.
+
+    Intensity columns are filled only for cells that quantification measured
+    (the selected track). Real area is empty when no pixel size is known.
+    """
+
+    measured = {
+        (int(row["track_id"]), int(row["frame"])): row for row in quantified.rows
+    }
+    selected = tracking.selected_track_id
+    table: list[dict[str, Any]] = []
+    ordered = sorted(
+        tracking.rows,
+        key=lambda row: (int(row["track_id"]), int(row["frame"])),
+    )
+    for row in ordered:
+        track_id = int(row["track_id"])
+        frame = int(row["frame"])
+        area_px = int(row["area_px"])
+        extra = measured.get((track_id, frame), {})
+        record: dict[str, Any] = {
+            "cell_number": track_id,
+            "frame": frame,
+            "area_px": area_px,
+            "area_um2": area_px * pixel_area if pixel_area is not None else None,
+            "centroid_x": row.get("centroid_x"),
+            "centroid_y": row.get("centroid_y"),
+            "is_target": selected is not None and track_id == int(selected),
+        }
+        for name in _INTENSITY_COLUMNS:
+            record[name] = extra.get(name)
+        table.append(record)
+    return table

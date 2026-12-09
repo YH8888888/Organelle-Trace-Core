@@ -11,6 +11,7 @@ the source images.
 | `measurements.csv` | One row per quantified frame, all fluorescence columns | The actual numbers |
 | `qc.csv` | `track_id`, `frame`, `qc_pass`, `qc_flags`, conflicting metadata fields | Triaging a suspicious run |
 | `cells.csv` | One row per tracked cell: number, frame span, mean area, selected flag | "Which cell did I measure?" |
+| `cells_by_frame.csv` | One row per cell per frame: number, area in px and µm², centroid, whether it is the target, intensity when measured | A table of every cell, not only the target |
 | `tracks.csv` | One row per tracked object per frame, including link IoU and displacement | Debugging identity swaps |
 | `cell_labels.ome.tif` | `uint32` label image where the pixel value is the **cell number** | Checking masks in Fiji |
 | `organelle_labels.ome.tif` | Organelle objects inside measured cells, numbered per frame | Checking what was measured |
@@ -25,6 +26,20 @@ the source images.
 | `preprocess.json` | Drift shifts per frame, background settings | Registration questions |
 | `resolved_config.yaml` | The fully merged config actually used | The ground truth of "what settings ran" |
 | `input_sequence.csv` | Frame → filename → SHA-256 map | Only for multi-file (static sequence) input |
+
+## `cells_by_frame.csv` columns
+
+| Column | Meaning |
+|---|---|
+| `cell_number` | Stable tracking id, the same number drawn on the overlay |
+| `frame` | Frame index |
+| `area_px` | Cell area in pixels |
+| `area_um2` | `area_px * pixel_x * pixel_y`. Empty when neither a pixel size nor DPI was given |
+| `centroid_x`, `centroid_y` | Centroid in pixels |
+| `is_target` | `True` for the cell that `measurements.csv` quantifies |
+| intensity columns | Filled for the quantified target; empty for the other cells |
+
+`measurements.csv` is unchanged: it is still the quantified target only.
 
 ## `measurements.csv` columns
 

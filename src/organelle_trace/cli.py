@@ -54,6 +54,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fail instead of downloading missing weights",
     )
+    run_parser.add_argument(
+        "--dpi",
+        type=float,
+        default=None,
+        help="Image DPI. µm/px = 25400/DPI. Ignored when a pixel size in µm is set",
+    )
+    run_parser.add_argument(
+        "--background-sigma",
+        type=float,
+        default=None,
+        metavar="PX",
+        help="Gaussian background sigma in pixels (default 60 when unset)",
+    )
 
     validate_parser = subparsers.add_parser("validate-config", help="Validate analysis YAML")
     validate_parser.add_argument("config", type=Path)
@@ -153,6 +166,7 @@ def _models_path(args: argparse.Namespace) -> int:
 
 
 def _run_overrides(args: argparse.Namespace) -> dict[str, object] | None:
+    overrides: dict[str, object] = {}
     cellpose: dict[str, object] = {}
     if args.cellpose_model:
         cellpose["model"] = args.cellpose_model
@@ -160,7 +174,13 @@ def _run_overrides(args: argparse.Namespace) -> dict[str, object] | None:
         cellpose["model_directory"] = str(args.model_dir)
     if args.no_model_download:
         cellpose["auto_download"] = False
-    return {"segmentation": {"cellpose": cellpose}} if cellpose else None
+    if cellpose:
+        overrides["segmentation"] = {"cellpose": cellpose}
+    if args.dpi is not None:
+        overrides["input"] = {"dpi": args.dpi}
+    if args.background_sigma is not None:
+        overrides["preprocess"] = {"background": {"sigma_px": args.background_sigma}}
+    return overrides or None
 
 
 def main(argv: list[str] | None = None) -> int:

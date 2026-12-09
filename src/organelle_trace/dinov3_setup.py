@@ -13,6 +13,7 @@ an HTML page, or a short stub is rejected.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import io
 import os
@@ -211,9 +212,21 @@ def install_dinov3(python: str | None = None, log=None, force: bool = False) -> 
 
 
 def main(argv: list[str] | None = None) -> int:
-    force = "--force" in (argv or sys.argv[1:])
+    parser = argparse.ArgumentParser(
+        prog="python -m organelle_trace.dinov3_setup",
+        description=(
+            "Download and install the dinov3 package used by CPDINO models. "
+            "This does not download Meta's gated backbone weights."
+        ),
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Reinstall even if dinov3 can already be imported",
+    )
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        url = install_dinov3(force=force)
+        url = install_dinov3(force=args.force)
     except Dinov3InstallError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -17,6 +17,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "pixel_size_um": None,
         "pixel_size_x_um": None,
         "pixel_size_y_um": None,
+        # Alternative to µm/px. Ignored when an explicit pixel size is set.
+        "dpi": None,
         "time_interval_s": None,
         "channel_names": None,
         "exposure_ms": None,
@@ -32,7 +34,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "background": {
             "method": "rolling_ball",
             "radius_px": 50.0,
-            "sigma_px": 25.0,
+            "sigma_px": 60.0,
         },
         "segmentation_use_background_corrected": True,
         "segmentation_gaussian_sigma_px": 1.0,
@@ -187,7 +189,7 @@ def _validate_cellpose_settings(settings: dict[str, Any]) -> None:
 
 
 def _validate_config(config: dict[str, Any]) -> None:
-    for field in ("pixel_size_um", "pixel_size_x_um", "pixel_size_y_um", "time_interval_s"):
+    for field in ("pixel_size_um", "pixel_size_x_um", "pixel_size_y_um", "time_interval_s", "dpi"):
         value = config["input"].get(field)
         if value is not None and float(value) <= 0:
             raise ConfigurationError(f"input.{field} must be positive when provided")

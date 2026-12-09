@@ -16,6 +16,36 @@ from .exceptions import MetadataError
 
 
 CANONICAL_AXES = "TCZYX"
+# 1 inch = 25400 micrometres. µm/px = 25400 / DPI.
+UM_PER_INCH = 25400.0
+
+
+def calibration_from_dpi(config: dict[str, Any]) -> tuple[float | None, str | None]:
+    """Return ``(µm per pixel, log line)`` for ``input.dpi``.
+
+    Explicit ``pixel_size_um`` / ``pixel_size_x_um`` / ``pixel_size_y_um`` win
+    and the DPI value is not applied. ``(None, None)`` means DPI was not set.
+    """
+
+    dpi = config["input"].get("dpi")
+    if dpi is None:
+        return None, None
+    dpi_value = float(dpi)
+    explicit = [
+        name
+        for name in ("pixel_size_um", "pixel_size_x_um", "pixel_size_y_um")
+        if config["input"].get(name) is not None
+    ]
+    if explicit:
+        return None, (
+            "Calibration: explicit "
+            + ", ".join(f"input.{name}" for name in explicit)
+            + f" takes precedence over input.dpi ({dpi_value:g}). DPI was ignored."
+        )
+    microns = UM_PER_INCH / dpi_value
+    return microns, (
+        f"Calibration: pixel size from DPI {dpi_value:g} is {microns:.6g} µm/px (25400/DPI)."
+    )
 
 
 def _strip_namespace(tag: str) -> str:
@@ -177,6 +207,10 @@ def _resolve(
 
 
 def read_tiff(path: str | Path, config: dict[str, Any]) -> ImageData:
+    dpi_um, note = calibration_from_dpi(config)
+    if note:
+        config["_calibration_note"] = note
+        print(note)
     path = Path(path)
     if not path.exists():
         raise MetadataError(f"Input image does not exist: {path}")
@@ -228,6 +262,10 @@ def read_tiff(path: str | Path, config: dict[str, Any]) -> ImageData:
         manual_pixel_x = manual_pixel
     if manual_pixel_y is None:
         manual_pixel_y = manual_pixel
+    if manual_pixel_x is None:
+        manual_pixel_x = dpi_um
+    if manual_pixel_y is None:
+        manual_pixel_y = dpi_um
     fields = {
         "pixel_size_x_um": _resolve(
             "pixel_size_x_um",
@@ -275,6 +313,10 @@ def read_tiff(path: str | Path, config: dict[str, Any]) -> ImageData:
             "gain", None, None, bf_metadata.get("gain"), config["input"].get("gain")
         ),
     }
+    if dpi_um is not None:
+        for key in ("pixel_size_x_um", "pixel_size_y_um"):
+            if fields[key].source == "manual":
+                fields[key].source = "dpi"
 
     return ImageData(
         path=path.resolve(),

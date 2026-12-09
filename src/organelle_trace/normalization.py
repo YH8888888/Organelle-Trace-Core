@@ -6,6 +6,46 @@ from typing import Any
 import numpy as np
 
 
+def resolve_baseline_frames(config: dict[str, Any], n_frames: int) -> list[str]:
+    """Drop baseline indexes that do not exist, and never treat every frame as baseline.
+
+    A before/after stack should not use the last frame as the reference. When the
+    listed frames cover the whole movie, the last frame is removed and a warning
+    is returned for the log.
+    """
+
+    settings = config["normalization"]
+    raw = settings.get("baseline_frames")
+    notes: list[str] = []
+    if not raw:
+        return notes
+    kept: list[int] = []
+    dropped: list[int] = []
+    for item in raw:
+        frame = int(item)
+        if n_frames <= 0 or frame < 0 or frame >= n_frames:
+            dropped.append(frame)
+        elif frame not in kept:
+            kept.append(frame)
+    if dropped:
+        span = f"0..{n_frames - 1}" if n_frames else "none"
+        notes.append(
+            "Baseline frames "
+            + ", ".join(str(frame) for frame in dropped)
+            + f" are outside this movie ({span}) and were ignored."
+        )
+    if n_frames > 0 and kept and set(kept) >= set(range(n_frames)):
+        removed = kept[-1]
+        kept = kept[:-1]
+        notes.append(
+            "Baseline listed every frame, so the last frame "
+            f"({removed}) was removed from the baseline. "
+            "A before/after stack should not use the after frame as its own reference."
+        )
+    settings["baseline_frames"] = kept or None
+    return notes
+
+
 def normalize(rows: list[dict[str, Any]], config: dict[str, Any]) -> None:
     settings = config["normalization"]
     grouped: defaultdict[int, list[dict[str, Any]]] = defaultdict(list)

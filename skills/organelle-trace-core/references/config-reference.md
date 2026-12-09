@@ -12,6 +12,7 @@ defaults; unknown keys are carried through untouched but do nothing.
 | `axes` | string \| null | `null` | `YX`, `TYX`, `YXC`, `TCYX`, `TCZYX`, … `null` = use the file's axes |
 | `pixel_size_um` | float \| null | `null` | > 0. Sets both axes unless overridden |
 | `pixel_size_x_um` / `pixel_size_y_um` | float \| null | `null` | > 0. Override the per-axis size |
+| `dpi` | float \| null | `null` | Alternative to µm/px: `µm/px = 25400 / DPI`. Ignored when any pixel-size field above is set; the log says which one won. With neither, `area_um2` stays empty |
 | `time_interval_s` | float \| null | `null` | > 0. Frame spacing; without it time is in frames |
 | `channel_names` | list \| null | `null` | Free-form labels for reporting |
 | `exposure_ms` | float \| null | `null` | Recorded only; never used to rescale |
@@ -39,7 +40,7 @@ frames and the field's `source` is recorded as `unknown`.
 | `drift_correction.max_shift_px` | float | `20` | Larger shifts are rejected rather than applied |
 | `background.method` | enum | `rolling_ball` | `none`, `global_median`, `gaussian`, `rolling_ball` |
 | `background.radius_px` | float | `50` | Required > 0 for `rolling_ball` |
-| `background.sigma_px` | float | `25` | Used by `gaussian` |
+| `background.sigma_px` | float | `60` | Used by `gaussian`. The GUI default is 60; a silent 25 under-segments some fields |
 | `segmentation_use_background_corrected` | bool | `true` | Feed the corrected image to the segmenter |
 | `segmentation_gaussian_sigma_px` | float | `1` | Denoising applied to the segmentation branch only |
 
